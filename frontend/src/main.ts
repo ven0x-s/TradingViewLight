@@ -3,7 +3,7 @@ import { getJson } from './api';
 import { ChartView, IND_LABELS, type IndKey } from './chartView';
 import { renderKillzoneSettings } from './indicators/sessions';
 import { esc, initTabs, initWatchlist, loadHealth, refreshTab, showTicker } from './panels';
-import { loadTheme, renderThemeEditor, saveTheme, type Theme } from './theme';
+import { isLight, loadTheme, renderThemeEditor, saveTheme, type Theme } from './theme';
 import { TIMEFRAMES, isCrypto, isFuture } from './types';
 
 // ---------------------------------------------------------------- global state
@@ -27,9 +27,12 @@ function toast(msg: string) {
 }
 
 function applyThemeCss() {
+  const light = isLight(theme);
+  document.body.classList.toggle('light', light);
   document.documentElement.style.setProperty('--bg', theme.bg);
+  // legend colours: keep them readable even when a candle colour equals the background
   document.documentElement.style.setProperty('--up', theme.up === theme.bg ? '#089981' : theme.up);
-  document.documentElement.style.setProperty('--down', theme.down);
+  document.documentElement.style.setProperty('--down', theme.down === '#000000' && !light ? '#f23645' : theme.down === '#000000' ? '#c62828' : theme.down);
 }
 
 // ---------------------------------------------------------------- views
@@ -116,6 +119,54 @@ document.getElementById('tool-fit')!.onclick = () => active.fit();
 document.getElementById('tool-layout')!.onclick = () => { layout = layout === 2 ? 1 : 2; buildLayout(); };
 document.getElementById('tool-colors')!.onclick = openColors;
 document.getElementById('tool-settings')!.onclick = openSettings;
+document.getElementById('tool-copy')!.onclick = copyChart;
+document.getElementById('tool-jpg')!.onclick = downloadJpg;
+
+// ---------------------------------------------------------------- export: clipboard and JPG
+/** All visible charts side by side in one image. */
+function snapshot(): HTMLCanvasElement {
+  const shots = views.map(v => v.snapshot());
+  const gap = shots.length > 1 ? 4 : 0;
+  const out = document.createElement('canvas');
+  out.width = shots.reduce((w, c) => w + c.width, 0) + gap * (shots.length - 1);
+  out.height = Math.max(...shots.map(c => c.height));
+  const ctx = out.getContext('2d')!;
+  ctx.fillStyle = theme.border;
+  ctx.fillRect(0, 0, out.width, out.height);
+  let x = 0;
+  for (const c of shots) { ctx.drawImage(c, x, 0); x += c.width + gap; }
+  return out;
+}
+
+const toBlob = (c: HTMLCanvasElement, type: string, q?: number) =>
+  new Promise<Blob>((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('leeg'))), type, q));
+
+async function copyChart() {
+  try {
+    // browsers only put PNG on the clipboard
+    const blob = await toBlob(snapshot(), 'image/png');
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    toast('Chart staat op het klembord.');
+  } catch (e) {
+    console.error('[lwtv] clipboard', e);
+    toast('Kopiëren lukte niet in deze browser. Gebruik Download JPG.');
+  }
+}
+
+async function downloadJpg() {
+  const blob = await toBlob(snapshot(), 'image/jpeg', 0.92);
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+  const name = views.map(v => `${v.symbol.replace(/[^A-Z0-9]/gi, '')}_${v.tf}`).join('_');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `LWTV_${name}_${stamp}.jpg`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
 
 // ---------------------------------------------------------------- status bar
 const statusEl = document.getElementById('status')!;

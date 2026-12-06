@@ -118,3 +118,13 @@ button.primary:hover { background: #1e53e5; }
 .theme-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
 .theme-grid label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .theme-grid input[type=color] { width: 34px; height: 24px; padding: 0; border: 1px solid var(--border); background: transparent; cursor: pointer; }
+
+/* light chart theme (for example Rick beige): dark text around the charts */
+body.light { --panel: #efe5d4; --border: #cdbfa8; --text: #1f1f1f; --muted: #6b6457; }
+body.light button:hover { background: #00000014; }
+body.light button.active { color: #1d4ed8; background: #2962ff22; }
+body.light #drawbar button, body.light .draw-favs button { color: #3d3d3d; }
+body.light #drawbar button:hover, body.light .draw-favs button:hover { color: #000; }
+body.light .draw-favs, body.light .draw-props { box-shadow: 0 4px 14px #0003; }
+body.light .warn, body.light .hint { color: #b45309; }
+body.light .filings a { color: #1d4ed8; }

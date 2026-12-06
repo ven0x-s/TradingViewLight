@@ -10,38 +10,59 @@ export interface Theme {
   wickUp: string;
   wickDown: string;
   borders: boolean;
+  borderUp: string;
+  borderDown: string;
   crosshair: string;
   crosshairLabel: string;
 }
 
 export const PRESETS: Record<string, Theme> = {
+  // colours sampled from Rick's own TradingView screenshot
+  'Rick beige': {
+    bg: '#e5d9c6', grid: '#d8cbb6', gridVisible: false, text: '#5c5c5c', border: '#cdbfa8',
+    up: '#67ad5b', down: '#000000', wickUp: '#000000', wickDown: '#000000', borders: true,
+    borderUp: '#000000', borderDown: '#000000',
+    crosshair: '#5c5c5c', crosshairLabel: '#000000',
+  },
   'TradingView donker': {
     bg: '#131722', grid: '#1e222d', gridVisible: true, text: '#b2b5be', border: '#2a2e39',
-    up: '#089981', down: '#f23645', wickUp: '#089981', wickDown: '#f23645', borders: false,
+    up: '#089981', down: '#f23645', wickUp: '#089981', wickDown: '#f23645', borders: false, borderUp: '#089981', borderDown: '#f23645',
     crosshair: '#758696', crosshairLabel: '#4c525e',
   },
   'Zwart, wit en blauw': {
     bg: '#000000', grid: '#111111', gridVisible: false, text: '#c8c8c8', border: '#222222',
-    up: '#ffffff', down: '#2962ff', wickUp: '#ffffff', wickDown: '#2962ff', borders: false,
+    up: '#ffffff', down: '#2962ff', wickUp: '#ffffff', wickDown: '#2962ff', borders: false, borderUp: '#ffffff', borderDown: '#2962ff',
     crosshair: '#555555', crosshairLabel: '#333333',
   },
   'Klassiek groen en rood': {
     bg: '#0b0e11', grid: '#161a1e', gridVisible: true, text: '#c0c4cc', border: '#23272e',
-    up: '#26a69a', down: '#ef5350', wickUp: '#26a69a', wickDown: '#ef5350', borders: false,
+    up: '#26a69a', down: '#ef5350', wickUp: '#26a69a', wickDown: '#ef5350', borders: false, borderUp: '#26a69a', borderDown: '#ef5350',
     crosshair: '#758696', crosshairLabel: '#4c525e',
   },
   'Holle candles': {
     bg: '#131722', grid: '#1e222d', gridVisible: true, text: '#b2b5be', border: '#2a2e39',
-    up: '#131722', down: '#f23645', wickUp: '#d1d4dc', wickDown: '#f23645', borders: true,
+    up: '#131722', down: '#f23645', wickUp: '#d1d4dc', wickDown: '#f23645', borders: true, borderUp: '#d1d4dc', borderDown: '#f23645',
     crosshair: '#758696', crosshairLabel: '#4c525e',
   },
 };
 
 const KEY = 'lwtv.theme';
-const DEFAULT = PRESETS['TradingView donker'];
+const DEFAULT = PRESETS['Rick beige'];
 
 export function loadTheme(): Theme {
+  // the default changed to Rick's beige scheme (v2): start fresh once
+  if (localStorage.getItem('lwtv.theme.v') !== '2') {
+    localStorage.removeItem(KEY);
+    localStorage.setItem('lwtv.theme.v', '2');
+  }
   try { return { ...DEFAULT, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { return { ...DEFAULT }; }
+}
+
+/** true when the background is light, so the rest of the UI switches to dark text */
+export function isLight(t: Theme): boolean {
+  const h = t.bg.replace('#', '');
+  const [r, g, b] = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55;
 }
 
 export function saveTheme(t: Theme) {
@@ -53,6 +74,8 @@ const FIELDS: [keyof Theme, string][] = [
   ['down', 'Candle omlaag'],
   ['wickUp', 'Lont omhoog'],
   ['wickDown', 'Lont omlaag'],
+  ['borderUp', 'Rand omhoog'],
+  ['borderDown', 'Rand omlaag'],
   ['bg', 'Achtergrond'],
   ['grid', 'Grid'],
   ['text', 'Tekst en schaal'],

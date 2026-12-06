@@ -20,7 +20,7 @@ import { attachDrawings } from './drawings';
 import { attachSessionLevels, type KillzoneConfig, type SessionLevelsHandle } from './indicators/sessions';
 import { bollinger, ema, macd, rsi, sma } from './indicators/ta';
 import { esc } from './panels';
-import { type Theme } from './theme';
+import { isLight, type Theme } from './theme';
 import { TF_SECONDS, TIMEFRAMES, isCrypto, isFuture, type Bar, type Timeframe } from './types';
 
 export type IndKey = 'vol' | 'sma20' | 'sma50' | 'ema200' | 'bb' | 'rsi' | 'macd' | 'kz';
@@ -104,8 +104,8 @@ export class ChartView {
         fontFamily: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif',
         panes: { separatorColor: T.border, separatorHoverColor: '#2962ff55', enableResize: true },
       },
-      grid: { vertLines: { color: T.grid }, horzLines: { color: T.grid } },
-      crosshair: { mode: CrosshairMode.Normal },
+      grid: { vertLines: { color: T.grid, visible: T.gridVisible }, horzLines: { color: T.grid, visible: T.gridVisible } },
+      crosshair: { mode: CrosshairMode.Normal, vertLine: { color: T.crosshair, labelBackgroundColor: T.crosshairLabel }, horzLine: { color: T.crosshair, labelBackgroundColor: T.crosshairLabel } },
       rightPriceScale: { borderColor: T.border },
       timeScale: { borderColor: T.border, rightOffset: 8, timeVisible: true, secondsVisible: false },
       localization: { locale: 'nl-NL', timeFormatter: (t: Time) => this.fmtTime(t as UTCTimestamp, 'full') },
@@ -113,7 +113,7 @@ export class ChartView {
     this.chart.applyOptions({ timeScale: { tickMarkFormatter: (t: Time, type: TickMarkType) => this.fmtTime(t as UTCTimestamp, type) } });
 
     this.candles = this.chart.addSeries(CandlestickSeries, {
-      upColor: T.up, downColor: T.down, borderVisible: false, wickUpColor: T.wickUp, wickDownColor: T.wickDown,
+      upColor: T.up, downColor: T.down, borderVisible: T.borders, borderUpColor: T.borderUp, borderDownColor: T.borderDown, wickUpColor: T.wickUp, wickDownColor: T.wickDown,
     });
     this.volume = this.chart.addSeries(HistogramSeries, {
       priceFormat: { type: 'volume' }, priceScaleId: 'vol', lastValueVisible: false, priceLineVisible: false,
@@ -181,9 +181,44 @@ export class ChartView {
     });
     this.candles.applyOptions({
       upColor: T.up, downColor: T.down, wickUpColor: T.wickUp, wickDownColor: T.wickDown,
-      borderVisible: T.borders, borderUpColor: T.up, borderDownColor: T.down,
+      borderVisible: T.borders, borderUpColor: T.borderUp, borderDownColor: T.borderDown,
     });
     this.computeIndicators();
+    this.adaptKillzoneText();
+  }
+
+  /** Killzone labels default to light grey (dark theme). Swap that default for black
+   *  on a light background and back, without touching colours the user picked. */
+  private adaptKillzoneText() {
+    const kz = this.sessions;
+    if (!kz) return;
+    const c = kz.getConfig();
+    const light = isLight(this.hooks.theme());
+    if (light && c.textColor === '#d1d4dc') kz.setConfig({ ...c, textColor: '#000000' });
+    else if (!light && c.textColor === '#000000') kz.setConfig({ ...c, textColor: '#d1d4dc' });
+  }
+
+  /** Chart image with drawings and killzones, plus the legend line drawn on top. */
+  snapshot(): HTMLCanvasElement {
+    const shot = this.chart.takeScreenshot(true, false);
+    const T = this.hooks.theme();
+    const out = document.createElement('canvas');
+    out.width = shot.width;
+    out.height = shot.height;
+    const ctx = out.getContext('2d')!;
+    ctx.fillStyle = T.bg;
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(shot, 0, 0);
+    const k = shot.width / Math.max(1, this.chartEl.clientWidth);
+    const b = this.bars[this.bars.length - 1];
+    const dg = b ? (isFuture(this.symbol) ? 2 : priceDigits(b.close)) : 2;
+    const parts = [`${this.symbol} · ${this.tf}`];
+    if (b) parts.push(`O ${b.open.toFixed(dg)}  H ${b.high.toFixed(dg)}  L ${b.low.toFixed(dg)}  C ${b.close.toFixed(dg)}`);
+    ctx.font = `600 ${Math.round(14 * k)}px -apple-system, "Segoe UI", Roboto, sans-serif`;
+    ctx.fillStyle = T.text;
+    ctx.textBaseline = 'top';
+    ctx.fillText(parts.join('    '), Math.round(10 * k), Math.round(8 * k));
+    return out;
   }
 
   destroy() {
@@ -224,7 +259,7 @@ export class ChartView {
 
   private volColor(b: Bar) {
     const T = this.hooks.theme();
-    return (b.close >= b.open ? T.up : T.down) + '80';
+    return (b.close >= b.open ? T.up : T.down) + (isLight(T) ? '40' : '80');
   }
 
   private computeIndicators() {
@@ -249,8 +284,10 @@ export class ChartView {
   private syncSessions() {
     const sec = TF_SECONDS[this.tf];
     if (!this.bars.length) { this.sessions?.update([], sec); return; }
-    if (!this.sessions) this.sessions = attachSessionLevels(this.chart, this.candles, this.bars, sec, { onAlert: e => this.hooks.toast(`${this.symbol}: ${e.message}`) });
-    else this.sessions.update(this.bars, sec);
+    if (!this.sessions) {
+      this.sessions = attachSessionLevels(this.chart, this.candles, this.bars, sec, { onAlert: e => this.hooks.toast(`${this.symbol}: ${e.message}`) });
+      this.adaptKillzoneText();
+    } else this.sessions.update(this.bars, sec);
     this.sessions.setVisible(this.ind.kz);
   }
 
