@@ -191,6 +191,7 @@ async def ws_ninjatrader(ws: WebSocket):
     page: browsers always send an Origin header, the add-on does not."""
     host = ws.client.host if ws.client else ""
     if host not in ("127.0.0.1", "::1", "localhost") or ws.headers.get("origin"):
+        log.warning("NinjaTrader bridge refused a connection from %s (origin %s)", host, ws.headers.get("origin"))
         await ws.close(code=1008)
         return
     await ws.accept()

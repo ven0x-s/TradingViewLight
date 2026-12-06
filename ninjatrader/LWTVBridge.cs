@@ -17,6 +17,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using NinjaTrader.Cbi;
 using NinjaTrader.Data;
 using NinjaTrader.NinjaScript;
@@ -42,6 +43,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly ConcurrentDictionary<string, Sub> subs = new ConcurrentDictionary<string, Sub>();
         private bool started;
         private bool wasConnected;
+        private bool failLogged;
 
         protected override void OnStateChange()
         {
@@ -52,17 +54,30 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             else if (State == State.Configure || State == State.Active)
             {
-                if (started) return;
-                started = true;
-                cts = new CancellationTokenSource();
-                CancellationToken token = cts.Token;
-                Task.Run(() => RunLoop(token));
+                StartBridge();
             }
             else if (State == State.Terminated)
             {
                 if (cts != null) cts.Cancel();
                 ClearSubs();
             }
+        }
+
+        // Some NinjaTrader versions never pass an add-on through Configure/Active, but every
+        // add-on gets OnWindowCreated when the Control Center opens, so start there as well.
+        protected override void OnWindowCreated(Window window)
+        {
+            StartBridge();
+        }
+
+        private void StartBridge()
+        {
+            if (started) return;
+            started = true;
+            cts = new CancellationTokenSource();
+            CancellationToken token = cts.Token;
+            Log("gestart (versie 2), ik zoek de terminal op " + Url);
+            Task.Run(() => RunLoop(token));
         }
 
         // ------------------------------------------------------------ connection
@@ -78,15 +93,22 @@ namespace NinjaTrader.NinjaScript.AddOns
                         await sock.ConnectAsync(new Uri(Url), ct);
                         outbox = box;
                         wasConnected = true;
+                        failLogged = false;
                         Log("verbonden met de terminal");
                         Task sender = Task.Run(() => SendLoop(sock, box, ct));
                         Enqueue("{\"op\":\"hello\",\"version\":1}");
                         await ReceiveLoop(sock, ct);
                     }
                 }
-                catch (Exception)
+                catch (Exception e)
                 {
-                    // terminal not running yet: try again in a few seconds, quietly
+                    // terminal not running yet: try again every 5 seconds, say so only once
+                    if (!failLogged && !ct.IsCancellationRequested)
+                    {
+                        failLogged = true;
+                        Exception inner = e.InnerException != null ? e.InnerException : e;
+                        Log("terminal niet bereikbaar (" + inner.Message + "). Draait dev.bat? Ik blijf het elke 5 seconden proberen.");
+                    }
                 }
                 outbox = null;
                 box.CompleteAdding();
@@ -148,6 +170,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (!m.TryGetValue("id", out id)) id = "";
             if (op == "unsub") { RemoveSub(id); return; }
             if (op != "sub") return;
+            Log("verzoek: " + json);
 
             string name, period, valueS, daysS, liveS;
             m.TryGetValue("instrument", out name);
