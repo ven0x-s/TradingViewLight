@@ -79,7 +79,7 @@ const STAR = '<svg viewBox="0 0 24 24" width="11" height="11"><path d="M12 2.5l2
  */
 export function mountFavoritesBar(host: HTMLElement, mgr: DrawingManager) {
   const el = document.createElement('div');
-  el.id = 'draw-favs';
+  el.className = 'draw-favs';
   host.append(el);
   let pos: { x: number; y: number } = { x: 60, y: 60, ...JSON.parse(localStorage.getItem(LS_FAVS_POS) ?? '{}') };
 
@@ -191,7 +191,7 @@ export function mountDrawingToolbar(bar: HTMLElement, mgr: DrawingManager, toast
 
 export function mountPropsBar(host: HTMLElement, mgr: DrawingManager) {
   const el = document.createElement('div');
-  el.id = 'draw-props';
+  el.className = 'draw-props';
   el.hidden = true;
   host.append(el);
   let shownId: string | null = null;
