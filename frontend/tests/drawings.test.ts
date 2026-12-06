@@ -91,3 +91,15 @@ describe('roundTick', () => {
     expect(roundTick(0.123456789, 0.00000001)).toBe(0.12345679);
   });
 });
+
+import { applyStyle, styleOf } from '../src/drawings/templates';
+import type { Drawing } from '../src/drawings/types';
+describe('templates', () => {
+  it('neemt stijl en tekst over, maar geen ankerpunten', () => {
+    const src: Drawing = { id: '1', kind: 'hline', a: { time: 1, price: 2 }, color: '#f23645', width: 2, text: 'london high', textH: 'left', textV: 'bottom', textSize: 14 };
+    const dst: Drawing = { id: '2', kind: 'hline', a: { time: 9, price: 9 }, color: '#2962ff', width: 1, textColor: '#fff' };
+    applyStyle(dst, styleOf(src));
+    expect(dst).toMatchObject({ a: { time: 9, price: 9 }, color: '#f23645', width: 2, text: 'london high', textH: 'left', textV: 'bottom', textSize: 14 });
+    expect(dst.textColor).toBeUndefined();
+  });
+});

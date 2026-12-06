@@ -7,13 +7,36 @@ export interface Pt { time: number; price: number }
 export type ToolKind = 'trend' | 'ray' | 'hline' | 'rect' | 'long' | 'short' | 'measure';
 export type DrawKind = Exclude<ToolKind, 'measure'>;
 
+export type TextH = 'left' | 'center' | 'right';
+export type TextV = 'top' | 'middle' | 'bottom';
+
 interface Base {
   id: string;
   kind: DrawKind;
   color: string;
   width: 1 | 2 | 3;
   text?: string;
+  /** horizontale plek van de tekst langs de lijn of in de box */
+  textH?: TextH;
+  /** boven, op of onder de lijn; bij een box boven, midden of onder in de box */
+  textV?: TextV;
+  textSize?: number;
+  textColor?: string;
 }
+
+/** Stijl die als template opgeslagen kan worden (alles behalve de ankerpunten). */
+export interface DrawStyle {
+  color: string;
+  width: 1 | 2 | 3;
+  text?: string;
+  textH?: TextH;
+  textV?: TextV;
+  textSize?: number;
+  textColor?: string;
+  extendRight?: boolean;
+  fill?: string;
+}
+export interface Template { name: string; style: DrawStyle }
 
 /** Trendlijn tussen twee punten, optioneel naar rechts doorgetrokken. */
 export interface TrendLine extends Base { kind: 'trend'; a: Pt; b: Pt; extendRight?: boolean }
