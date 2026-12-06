@@ -25,7 +25,13 @@ Alleen in `.env` (staat in `.gitignore`, wordt nooit gelogd of teruggestuurd):
 * `GEMINI_API_KEY` wordt in deze versie nog niet gebruikt.
 * `IBKR_HOST`, `IBKR_PORT`, `IBKR_CLIENT_ID` (optioneel) voor de verbinding met TWS of IB Gateway, zie hieronder.
 
-## Live CME futures via Interactive Brokers
+## Live CME futures via NinjaTrader 8 (aanbevolen, geen extra kosten)
+
+Heb je NinjaTrader 8 met live CME data (bijvoorbeeld via Tradovate), zet dan de add-on uit
+`ninjatrader/` erin. De terminal gebruikt NinjaTrader dan als eerste bron. Zie
+[ninjatrader/README.md](ninjatrader/README.md).
+
+## Live CME futures via Interactive Brokers (alternatief)
 
 NQ1!, ES1!, MNQ1! en MES1! komen live uit je eigen IBKR account. Draait TWS of IB Gateway niet, dan valt de app terug op yfinance (ongeveer 10 minuten vertraagd, geen 30s).
 

@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
 
-from . import crypto, futures, ibkr, openbb_data, settings  # noqa: E402
+from . import crypto, futures, ibkr, ninjatrader, openbb_data, settings  # noqa: E402
 from .openbb_data import NoData  # noqa: E402
 from .timeframes import TIMEFRAMES, is_valid  # noqa: E402
 
@@ -65,6 +65,7 @@ def health():
         "ok": True,
         "keys": {"FRED_API_KEY": bool(os.getenv("FRED_API_KEY")), "GEMINI_API_KEY": bool(os.getenv("GEMINI_API_KEY"))},
         "ibkr": ibkr.status(),
+        "ninjatrader": ninjatrader.status(),
         "crypto_exchange": crypto._chosen,
         "timeframes": list(TIMEFRAMES),
     }
@@ -83,7 +84,7 @@ def _local_json(req: Request) -> str | None:
 
 @app.get("/api/settings")
 def get_settings():
-    return {**settings.current(), "ibkr_status": ibkr.status()}
+    return {**settings.current(), "ibkr_status": ibkr.status(), "nt_status": ninjatrader.status()}
 
 
 @app.post("/api/settings")
@@ -102,7 +103,7 @@ async def post_settings(req: Request):
         futures._front.clear()
     if body.get("fred_api_key") or body.get("clear_fred_api_key"):
         openbb_data.set_fred_key(os.getenv("FRED_API_KEY") or "")
-    return {**cur, "ibkr_status": ibkr.status()}
+    return {**cur, "ibkr_status": ibkr.status(), "nt_status": ninjatrader.status()}
 
 
 @app.post("/api/ibkr/test")
@@ -182,6 +183,23 @@ async def centralbanks():
     except Exception as e:
         log.exception("central banks failed")
         return no_data(type(e).__name__)
+
+
+@app.websocket("/ws/ninjatrader")
+async def ws_ninjatrader(ws: WebSocket):
+    """The NinjaTrader add-on connects here. Only from this PC and never from a web
+    page: browsers always send an Origin header, the add-on does not."""
+    host = ws.client.host if ws.client else ""
+    if host not in ("127.0.0.1", "::1", "localhost") or ws.headers.get("origin"):
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    try:
+        await ninjatrader.serve(ws)
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        log.exception("NinjaTrader bridge failed")
 
 
 @app.websocket("/ws/live")

@@ -373,6 +373,7 @@ interface SettingsResp {
   ibkr: { host: string; port: string; client_id: string };
   keys: { FRED_API_KEY: boolean };
   ibkr_status: { connected: boolean; port: number | null; last_error: string };
+  nt_status?: { connected: boolean; last_error: string };
   error?: string;
 }
 
@@ -395,8 +396,12 @@ async function openSettings() {
     st.connected
       ? `<b class="up">Verbonden</b> op poort ${esc(st.port ?? '')}`
       : `<b class="down">Niet verbonden</b>${st.last_error ? ` <span class="muted">${esc(st.last_error)}</span>` : ''}`;
+  const nt = s.nt_status;
   m.body.innerHTML = `
-    <h3>Interactive Brokers (live NQ, ES, MNQ, MES)</h3>
+    <h3>NinjaTrader 8 (live NQ, ES, MNQ, MES, geen extra kosten)</h3>
+    <p class="muted">Start NinjaTrader, verbind met je data (Tradovate of NinjaTrader) en zet de LWTVBridge add-on erin (zie ninjatrader\\README.md). Hij verbindt vanzelf met deze terminal; NinjaTrader gaat altijd voor IBKR.</p>
+    <p>${nt?.connected ? '<b class="up">Verbonden</b>' : `<b class="down">Niet verbonden</b>${nt?.last_error ? ` <span class="muted">${esc(nt.last_error)}</span>` : ''}`}</p>
+    <h3>Interactive Brokers (alternatief)</h3>
     <p class="muted">Start TWS of IB Gateway en zet daar API, Enable ActiveX and Socket Clients aan. Poort leeg laten = automatisch zoeken (4001, 7496, 4002, 7497).</p>
     <div class="form">
       <label>Host <input id="s-host" value="${esc(s.ibkr.host)}"></label>
