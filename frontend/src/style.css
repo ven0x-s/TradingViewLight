@@ -72,7 +72,7 @@ select, input { background: var(--panel); color: var(--text); border: 1px solid 
 #drawbar button.active { color: #2962ff; background: #2962ff22; }
 #drawbar button.danger:hover { color: var(--down); }
 #drawbar .db-sep { width: 26px; height: 1px; background: var(--border); margin: 4px 0; }
-.draw-props { position: absolute; z-index: 6; top: 30px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 3px; padding: 4px 6px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px #0007; max-width: calc(100% - 90px); flex-wrap: wrap; }
+.draw-props { position: absolute; z-index: 6; width: max-content; top: 30px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 4px 6px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px #0007; max-width: calc(100% - 90px); }
 .draw-props[hidden] { display: none; }
 .draw-props button { height: 26px; min-width: 26px; padding: 0 5px; display: flex; align-items: center; justify-content: center; }
 .draw-props button svg { width: 18px; height: 18px; }
@@ -128,3 +128,19 @@ body.light #drawbar button:hover, body.light .draw-favs button:hover { color: #0
 body.light .draw-favs, body.light .draw-props { box-shadow: 0 4px 14px #0003; }
 body.light .warn, body.light .hint { color: #b45309; }
 body.light .filings a { color: #1d4ed8; }
+.draw-props .dp-break { flex-basis: 100%; height: 0; }
+.draw-props select { height: 24px; padding: 0 4px; }
+.draw-props .dp-sub { font-size: 9px; color: var(--muted); margin-left: 1px; }
+.draw-props .dp-tpl { font-size: 12px; border: 1px solid var(--border); }
+.dp-menu { position: absolute; z-index: 9; min-width: 240px; max-height: 60%; overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 18px #0008; padding: 4px; display: flex; flex-direction: column; gap: 1px; }
+.dp-menu-head { font-size: 11px; color: var(--muted); text-transform: uppercase; padding: 4px 6px; }
+.dp-menu-empty { color: var(--muted); padding: 4px 8px; font-size: 12px; }
+.dp-menu-row { display: flex; }
+.dp-menu-item { text-align: left; flex: 1; padding: 5px 8px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.dp-menu-del { color: var(--muted); padding: 0 8px; }
+.dp-menu-del:hover { color: var(--down); }
+.dp-dot { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex: none; }
+.dp-menu-save { display: flex; gap: 4px; padding: 6px 4px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); margin: 3px 0; }
+.dp-menu-save input { flex: 1; min-width: 0; }
+.dp-menu-save button { border: 1px solid var(--accent); color: var(--accent); }
+.draw-props .dp-row { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; }

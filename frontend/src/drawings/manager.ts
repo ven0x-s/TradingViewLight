@@ -9,7 +9,8 @@ import {
   positionStats, roundTick, timeToLogical,
 } from './geometry';
 import { DrawingsPrimitive, type AxisLabel, type PaintHost } from './primitive';
-import type { ContractSpec, Drawing, DrawKind, Handle, Measure, Position, Pt, RiskSettings, ToolKind } from './types';
+import { applyStyle, templates } from './templates';
+import type { ContractSpec, Drawing, DrawKind, Handle, Measure, Position, Pt, RiskSettings, TextH, TextV, ToolKind } from './types';
 
 const LS_PREFIX = 'lwtv.drawings.';
 const LS_RISK = 'lwtv.risk';
@@ -135,6 +136,16 @@ export class DrawingManager implements PaintHost {
     this.snapshot();
     Object.assign(s, p);
     if (s.kind === 'rect' && 'color' in p && p.color) s.fill = withAlpha(p.color, 0.2);
+    this.commit();
+  }
+
+  /** Template toepassen op de geselecteerde tekening. */
+  applyStyleToSelected(st: import('./types').DrawStyle) {
+    const s = this.selected;
+    if (!s) return;
+    this.snapshot();
+    applyStyle(s, st);
+    if (s.kind === 'rect' && !st.fill) s.fill = withAlpha(s.color, 0.2);
     this.commit();
   }
 
@@ -391,7 +402,7 @@ export class DrawingManager implements PaintHost {
     if (this.pending) {
       take();
       const pt = this.ptAt(m.x, m.y, true, this.pending.kind !== 'measure' && this.magnet);
-      if (pt) this.finishPending(pt);
+      if (pt) this.finishPending(this.lockShift(pt, e.shiftKey));
       return;
     }
 
@@ -427,6 +438,7 @@ export class DrawingManager implements PaintHost {
       case 'hline': case 'ray': {
         this.snapshot();
         const dr: Drawing = { id: uid(), kind: tool, a: pt, color: DEFAULT_COLORS[tool], width: 1 };
+        this.withDefault(dr);
         this.drawings.push(dr);
         this.selectedId = dr.id;
         this.tool = null;
@@ -451,6 +463,7 @@ export class DrawingManager implements PaintHost {
           stop: roundTick(entry - sign * risk, tk.tick),
           target: roundTick(entry + sign * 2 * risk, tk.tick),
         };
+        this.withDefault(dr);
         this.drawings.push(dr);
         this.selectedId = dr.id;
         this.tool = null;
@@ -464,6 +477,19 @@ export class DrawingManager implements PaintHost {
         this.prim.update();
         return;
     }
+  }
+
+  /** Standaard stijl (template "standaard") op een nieuwe tekening zetten. */
+  private withDefault(dr: Drawing) {
+    const st = templates.getDefault(dr.kind);
+    if (st) applyStyle(dr, st);
+    if (dr.kind === 'rect' && st && !st.fill) dr.fill = withAlpha(dr.color, 0.2);
+  }
+
+  /** Shift ingedrukt bij een trendlijn: horizontaal vastzetten op de prijs van het eerste punt. */
+  private lockShift(p: Pt, shift: boolean): Pt {
+    if (shift && this.pending?.kind === 'trend') return { time: p.time, price: this.pending.a.price };
+    return p;
   }
 
   private finishPending(b: Pt) {
@@ -481,6 +507,7 @@ export class DrawingManager implements PaintHost {
     const dr: Drawing = p.kind === 'trend'
       ? { id: uid(), kind: 'trend', a: p.a, b, color: DEFAULT_COLORS.trend, width: 2 }
       : { id: uid(), kind: 'rect', a: p.a, b, color: DEFAULT_COLORS.rect, fill: withAlpha(DEFAULT_COLORS.rect, 0.2), width: 1 };
+    this.withDefault(dr);
     this.drawings.push(dr);
     this.selectedId = dr.id;
     this.tool = null;
@@ -491,7 +518,7 @@ export class DrawingManager implements PaintHost {
     const m = this.local(e);
     if (this.pending) {
       const pt = this.ptAt(m.x, m.y, true, this.pending.kind !== 'measure' && this.magnet);
-      if (pt) this.hover = pt;
+      if (pt) this.hover = this.lockShift(pt, e.shiftKey);
       if ((e.buttons & 1) && Math.hypot(m.x - this.pending.downX, m.y - this.pending.downY) > 6) this.pending.dragCreate = true;
       this.prim.update();
       return;
@@ -503,11 +530,11 @@ export class DrawingManager implements PaintHost {
     const pt = this.ptAt(m.x, m.y, dg.handle !== 'body', dg.handle !== 'body' && this.magnet);
     if (!pt) return;
     if (!dg.moved) { this.snapshot(); dg.moved = true; }
-    this.applyDrag(dr, dg, pt, m.x);
+    this.applyDrag(dr, dg, pt, m.x, e.shiftKey);
     this.prim.update();
   }
 
-  private applyDrag(dr: Drawing, dg: Drag, pt: Pt, mx: number) {
+  private applyDrag(dr: Drawing, dg: Drag, pt: Pt, mx: number, shift = false) {
     const o = dg.orig;
     const tk = this.tick();
     if (dg.handle === 'body') {
@@ -527,7 +554,9 @@ export class DrawingManager implements PaintHost {
     }
     switch (dr.kind) {
       case 'trend':
-        if (dg.handle === 'a') dr.a = pt; else if (dg.handle === 'b') dr.b = pt;
+        // Shift: horizontaal houden op de prijs van het andere punt
+        if (dg.handle === 'a') dr.a = shift ? { time: pt.time, price: dr.b.price } : pt;
+        else if (dg.handle === 'b') dr.b = shift ? { time: pt.time, price: dr.a.price } : pt;
         break;
       case 'ray': case 'hline':
         dr.a = dr.kind === 'hline' ? { time: dr.a.time, price: pt.price } : pt;
@@ -556,7 +585,7 @@ export class DrawingManager implements PaintHost {
     if (this.pending?.dragCreate) {
       const m = this.local(e);
       const pt = this.ptAt(m.x, m.y, true, this.pending.kind !== 'measure' && this.magnet);
-      if (pt) this.finishPending(pt);
+      if (pt) this.finishPending(this.lockShift(pt, e.shiftKey));
       return;
     }
     if (this.drag) this.endDrag();
@@ -694,21 +723,21 @@ export class DrawingManager implements PaintHost {
         const y = this.y(dr.a.price);
         if (y === null) return;
         this.line(ctx, 0, y, W, y, c, dr.width);
-        if (dr.text) this.text(ctx, dr.text, W - 8, y - 4, c, 'right');
+        this.lineText(ctx, dr, 0, y, W, y);
         break;
       }
       case 'ray': {
         const x = this.x(dr.a.time), y = this.y(dr.a.price);
         if (x === null || y === null) return;
         this.line(ctx, x, y, W, y, c, dr.width);
-        if (dr.text) this.text(ctx, dr.text, x + 4, y - 4, c, 'left');
+        this.lineText(ctx, dr, x, y, W, y);
         break;
       }
       case 'trend': {
         const s = this.trendSegment(dr, W);
         if (!s) return;
         this.line(ctx, s[0], s[1], s[2], s[3], c, dr.width);
-        if (dr.text) this.text(ctx, dr.text, (s[0] + s[2]) / 2, (s[1] + s[3]) / 2 - 6, c, 'center');
+        this.lineText(ctx, dr, s[0], s[1], s[2], s[3]);
         break;
       }
       case 'rect': {
@@ -719,13 +748,7 @@ export class DrawingManager implements PaintHost {
         ctx.strokeStyle = c;
         ctx.lineWidth = dr.width;
         ctx.strokeRect(r.x1 + 0.5, r.y1 + 0.5, r.x2 - r.x1 - 1, r.y2 - r.y1 - 1);
-        if (dr.text) {
-          ctx.font = FONT;
-          ctx.fillStyle = c;
-          ctx.textAlign = 'right';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(dr.text, r.x2 - 6, (r.y1 + r.y2) / 2);
-        }
+        this.boxText(ctx, dr, r);
         break;
       }
       case 'long': case 'short':
@@ -735,12 +758,63 @@ export class DrawingManager implements PaintHost {
     if (sel) for (const h of this.handlesOf(dr)) this.handle(ctx, h.x, h.y, dr.kind === 'long' || dr.kind === 'short' ? '#2962ff' : c);
   }
 
-  private text(ctx: CanvasRenderingContext2D, t: string, x: number, y: number, color: string, align: CanvasTextAlign) {
-    ctx.font = FONT;
-    ctx.fillStyle = color;
-    ctx.textAlign = align;
-    ctx.textBaseline = 'bottom';
-    ctx.fillText(t, x, y);
+  /** Standaard tekstplek per soort, als de gebruiker niets gekozen heeft. */
+  private textPos(dr: Drawing): { h: TextH; v: TextV } {
+    const def: Record<DrawKind, { h: TextH; v: TextV }> = {
+      hline: { h: 'right', v: 'top' }, ray: { h: 'left', v: 'top' }, trend: { h: 'center', v: 'top' },
+      rect: { h: 'right', v: 'middle' }, long: { h: 'center', v: 'middle' }, short: { h: 'center', v: 'middle' },
+    };
+    return { h: dr.textH ?? def[dr.kind].h, v: dr.textV ?? def[dr.kind].v };
+  }
+  private textFont(dr: Drawing) {
+    return FONT.replace('12px', `${dr.textSize ?? 12}px`);
+  }
+  private chartBg(): string {
+    const bg = this.d.chart.options().layout.background as { color?: string; topColor?: string };
+    return bg.color ?? bg.topColor ?? '#131722';
+  }
+
+  /** Tekst langs een lijn: links, midden of rechts, en boven, op of onder de lijn. Volgt de hoek van een trendlijn. */
+  private lineText(ctx: CanvasRenderingContext2D, dr: Drawing, x1: number, y1: number, x2: number, y2: number) {
+    if (!dr.text) return;
+    if (x2 < x1) [x1, y1, x2, y2] = [x2, y2, x1, y1];
+    const { h, v } = this.textPos(dr);
+    const len = Math.hypot(x2 - x1, y2 - y1);
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    const pad = 6;
+    const along = h === 'left' ? pad : h === 'right' ? len - pad : len / 2;
+    ctx.save();
+    ctx.translate(x1 + Math.cos(ang) * along, y1 + Math.sin(ang) * along);
+    ctx.rotate(ang);
+    ctx.font = this.textFont(dr);
+    ctx.textAlign = h;
+    const off = 3 + dr.width;
+    if (v === 'middle') {
+      // tekst op de lijn: lijn onderbreken met de achtergrondkleur
+      const w = ctx.measureText(dr.text).width;
+      const hh = (dr.textSize ?? 12) + 4;
+      const bx = h === 'left' ? -2 : h === 'right' ? -w - 2 : -w / 2 - 2;
+      ctx.fillStyle = this.chartBg();
+      ctx.fillRect(bx, -hh / 2, w + 4, hh);
+      ctx.textBaseline = 'middle';
+    } else ctx.textBaseline = v === 'top' ? 'bottom' : 'top';
+    ctx.fillStyle = dr.textColor ?? dr.color;
+    ctx.fillText(dr.text, 0, v === 'top' ? -off : v === 'bottom' ? off : 0);
+    ctx.restore();
+  }
+
+  /** Tekst in een box: links, midden of rechts, en boven, midden of onder. */
+  private boxText(ctx: CanvasRenderingContext2D, dr: Drawing, r: { x1: number; x2: number; y1: number; y2: number }) {
+    if (!dr.text) return;
+    const { h, v } = this.textPos(dr);
+    const pad = 6;
+    ctx.font = this.textFont(dr);
+    ctx.fillStyle = dr.textColor ?? dr.color;
+    ctx.textAlign = h;
+    ctx.textBaseline = v;
+    const x = h === 'left' ? r.x1 + pad : h === 'right' ? r.x2 - pad : (r.x1 + r.x2) / 2;
+    const y = v === 'top' ? r.y1 + 4 : v === 'bottom' ? r.y2 - 4 : (r.y1 + r.y2) / 2;
+    ctx.fillText(dr.text, x, y);
   }
 
   private paintPosition(ctx: CanvasRenderingContext2D, p: Position, sel: boolean) {

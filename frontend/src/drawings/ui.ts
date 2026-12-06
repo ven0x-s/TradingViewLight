@@ -2,7 +2,10 @@
  * Linker tekenbalk (zoals TradingView) en een zwevende eigenschappenbalk voor de geselecteerde tekening.
  */
 import { DEFAULT_COLORS, type DrawingManager } from './manager';
-import type { ToolKind } from './types';
+import { styleOf, templates } from './templates';
+import type { DrawKind, Drawing, TextH, TextV, ToolKind } from './types';
+
+const escHtml = (t: string) => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
 const svg = (d: string) => `<svg viewBox="0 0 28 28" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">${d}</svg>`;
 
@@ -189,7 +192,89 @@ export function mountDrawingToolbar(bar: HTMLElement, mgr: DrawingManager, toast
   render();
 }
 
+const ALIGN = {
+  left: svg('<path d="M5 8h18M5 13h12M5 18h16M5 23h10"/>'),
+  center: svg('<path d="M5 8h18M8 13h12M6 18h16M9 23h10"/>'),
+  right: svg('<path d="M5 8h18M11 13h12M7 18h16M13 23h10"/>'),
+  top: svg('<path d="M5 6h18" stroke-width="2"/><path d="M14 22V10m-4 4l4-4 4 4"/>'),
+  middle: svg('<path d="M5 14h18" stroke-width="2"/><path d="M14 4v6m-3-3l3 3 3-3M14 24v-6m-3 3l3-3 3 3"/>'),
+  bottom: svg('<path d="M5 22h18" stroke-width="2"/><path d="M14 6v12m-4-4l4 4 4-4"/>'),
+};
+
+const KIND_NL: Record<DrawKind, string> = { trend: 'trendlijnen', ray: 'rays', hline: 'horizontale lijnen', rect: 'boxen', long: 'longs', short: 'shorts' };
+
 export function mountPropsBar(host: HTMLElement, mgr: DrawingManager) {
+  let menu: HTMLDivElement | null = null;
+  const closeMenu = () => { menu?.remove(); menu = null; document.removeEventListener('pointerdown', outside, true); };
+  const outside = (e: Event) => { if (menu && !menu.contains(e.target as Node)) closeMenu(); };
+
+  /** Template menu: toepassen, opslaan, verwijderen, standaard maken. */
+  function openTemplates(anchor: HTMLElement, s: Drawing) {
+    if (menu) { closeMenu(); return; }
+    const m = document.createElement('div');
+    m.className = 'dp-menu';
+    menu = m;
+    const kind = s.kind;
+    const list = templates.list(kind);
+    const head = document.createElement('div');
+    head.className = 'dp-menu-head';
+    head.textContent = `Templates voor ${KIND_NL[kind]}`;
+    m.append(head);
+    if (!list.length) m.append(Object.assign(document.createElement('div'), { className: 'dp-menu-empty', textContent: 'Nog geen templates' }));
+    for (const t of list) {
+      const row = document.createElement('div');
+      row.className = 'dp-menu-row';
+      const name = document.createElement('button');
+      name.className = 'dp-menu-item';
+      name.innerHTML = `<span class="dp-dot" style="background:${t.style.color}"></span>${escHtml(t.name)}${t.style.text ? ` <span class="muted">"${escHtml(t.style.text)}"</span>` : ''}`;
+      name.title = 'Toepassen op deze tekening';
+      name.onclick = () => { mgr.applyStyleToSelected(t.style); closeMenu(); };
+      const del = document.createElement('button');
+      del.className = 'dp-menu-del';
+      del.textContent = '×';
+      del.title = 'Template verwijderen';
+      del.onclick = () => { templates.remove(kind, t.name); closeMenu(); openTemplates(anchor, s); };
+      row.append(name, del);
+      m.append(row);
+    }
+    const save = document.createElement('div');
+    save.className = 'dp-menu-save';
+    const inp = document.createElement('input');
+    inp.placeholder = 'Naam, bv. london high';
+    inp.value = s.text ?? '';
+    const ok = document.createElement('button');
+    ok.textContent = 'Opslaan';
+    const doSave = () => {
+      const n = inp.value.trim();
+      if (!n) { inp.focus(); return; }
+      const cur = mgr.selected;
+      if (cur) templates.save(kind, n, styleOf(cur));
+      closeMenu();
+    };
+    ok.onclick = doSave;
+    inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') doSave(); if (e.key === 'Escape') closeMenu(); };
+    save.append(inp, ok);
+    m.append(save);
+    const def = document.createElement('button');
+    def.className = 'dp-menu-item';
+    def.textContent = `Als standaard voor nieuwe ${KIND_NL[kind]}`;
+    def.onclick = () => { const cur = mgr.selected; if (cur) { const st = styleOf(cur); delete st.text; templates.setDefault(kind, st); } closeMenu(); };
+    m.append(def);
+    if (templates.getDefault(kind)) {
+      const reset = document.createElement('button');
+      reset.className = 'dp-menu-item muted';
+      reset.textContent = 'Standaard terugzetten';
+      reset.onclick = () => { templates.setDefault(kind, null); closeMenu(); };
+      m.append(reset);
+    }
+    m.addEventListener('pointerdown', e => e.stopPropagation());
+    host.append(m);
+    const hr = host.getBoundingClientRect(), ar = anchor.getBoundingClientRect();
+    m.style.left = `${Math.max(4, Math.min(ar.left - hr.left, hr.width - m.offsetWidth - 4))}px`;
+    m.style.top = `${ar.bottom - hr.top + 4}px`;
+    setTimeout(() => document.addEventListener('pointerdown', outside, true));
+  }
+
   const el = document.createElement('div');
   el.className = 'draw-props';
   el.hidden = true;
@@ -198,12 +283,15 @@ export function mountPropsBar(host: HTMLElement, mgr: DrawingManager) {
 
   const render = () => {
     const s = mgr.selected;
-    if (!s || !mgr.active) { el.hidden = true; shownId = null; return; }
+    if (!s || !mgr.active) { el.hidden = true; shownId = null; closeMenu(); return; }
     if (shownId === s.id && document.activeElement instanceof HTMLInputElement && el.contains(document.activeElement)) return; // niet hertekenen tijdens typen
+    if (shownId !== s.id) closeMenu();
     shownId = s.id;
     el.hidden = false;
     el.innerHTML = '';
-    const add = (n: Node) => el.append(n);
+    const newRow = () => { const r = document.createElement('div'); r.className = 'dp-row'; el.append(r); return r; };
+    let row = newRow();
+    const add = (n: Node) => row.append(n);
     const btn = (html: string, title: string, on: () => void, active = false) => {
       const b = document.createElement('button');
       b.innerHTML = html;
@@ -250,6 +338,36 @@ export function mountPropsBar(host: HTMLElement, mgr: DrawingManager) {
         sep();
         add(btn('→', 'Naar rechts doortrekken', () => mgr.patchSelected({ extendRight: !s.extendRight }), !!s.extendRight));
       }
+      // tekst opmaak: grootte, kleur, plek
+      row = newRow();
+      const size = document.createElement('select');
+      size.title = 'Tekstgrootte';
+      for (const n of [10, 11, 12, 14, 16, 20, 24]) size.append(new Option(`${n}px`, String(n), false, (s.textSize ?? 12) === n));
+      size.onchange = () => mgr.patchSelected({ textSize: Number(size.value) });
+      add(size);
+      const tcol = document.createElement('input');
+      tcol.type = 'color';
+      tcol.title = 'Tekstkleur';
+      tcol.value = /^#[0-9a-f]{6}$/i.test(s.textColor ?? '') ? s.textColor! : (/^#[0-9a-f]{6}$/i.test(s.color) ? s.color : '#ffffff');
+      tcol.oninput = () => mgr.patchSelected({ textColor: tcol.value });
+      add(tcol);
+      add(btn('A<span class="dp-sub">=lijn</span>', 'Tekstkleur gelijk aan lijnkleur', () => mgr.patchSelected({ textColor: undefined }), !s.textColor));
+      sep();
+      const isBox = s.kind === 'rect';
+      const defH: TextH = s.kind === 'ray' ? 'left' : s.kind === 'trend' ? 'center' : 'right';
+      const defV: TextV = isBox ? 'middle' : 'top';
+      const curH = s.textH ?? defH, curV = s.textV ?? defV;
+      const H_OPTS: [TextH, string, string][] = [['left', ALIGN.left, 'Tekst links'], ['center', ALIGN.center, 'Tekst midden'], ['right', ALIGN.right, 'Tekst rechts']];
+      for (const [h, ic, t] of H_OPTS) add(btn(ic, t, () => mgr.patchSelected({ textH: h }), curH === h));
+      sep();
+      const V_OPTS: [TextV, string, string][] = isBox
+        ? [['top', ALIGN.top, 'Tekst boven in de box'], ['middle', ALIGN.middle, 'Tekst midden in de box'], ['bottom', ALIGN.bottom, 'Tekst onder in de box']]
+        : [['top', ALIGN.top, 'Tekst boven de lijn'], ['middle', ALIGN.middle, 'Tekst op de lijn'], ['bottom', ALIGN.bottom, 'Tekst onder de lijn']];
+      for (const [v, ic, t] of V_OPTS) add(btn(ic, t, () => mgr.patchSelected({ textV: v }), curV === v));
+      sep();
+      const tb = btn('Template ▾', 'Stijl opslaan als template of een template toepassen', () => openTemplates(tb, s));
+      tb.classList.add('dp-tpl');
+      add(tb);
     } else {
       const num = (label: string, val: number, step: string, on: (v: number) => void, title: string) => {
         const wrap = document.createElement('label');
