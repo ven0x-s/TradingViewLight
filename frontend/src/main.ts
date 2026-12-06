@@ -192,6 +192,17 @@ document.getElementById('tool-fit')!.onclick = () => active.fit();
 document.getElementById('tool-layout')!.onclick = () => { layout = layout === 2 ? 1 : 2; buildLayout(); };
 document.getElementById('tool-colors')!.onclick = openColors;
 document.getElementById('tool-settings')!.onclick = openSettings;
+
+// right panel (Info, Macro, Filings, Centrale banken): hidden by default, toggle persists
+function setSide(show: boolean) {
+  document.body.classList.toggle('side-hidden', !show);
+  document.getElementById('tool-side')!.classList.toggle('active', show);
+  localStorage.setItem(LS('side'), show ? '1' : '0');
+  if (show) refreshTab();
+}
+setSide(localStorage.getItem(LS('side')) === '1');
+document.getElementById('tool-side')!.onclick = () => setSide(document.body.classList.contains('side-hidden'));
+document.getElementById('side-close')!.onclick = () => setSide(false);
 document.getElementById('tool-copy')!.onclick = copyChart;
 document.getElementById('tool-jpg')!.onclick = downloadJpg;
 

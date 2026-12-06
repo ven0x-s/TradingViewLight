@@ -27,9 +27,9 @@ const body = () => document.getElementById('tab-body')!;
 export function initTabs(symbolGetter: () => string) {
   getSymbol = symbolGetter;
   ready = true;
-  document.querySelectorAll<HTMLButtonElement>('#tabs button').forEach(b => {
+  document.querySelectorAll<HTMLButtonElement>('#tabs button[data-tab]').forEach(b => {
     b.onclick = () => {
-      document.querySelectorAll('#tabs button').forEach(x => x.classList.remove('active'));
+      document.querySelectorAll('#tabs button[data-tab]').forEach(x => x.classList.remove('active'));
       b.classList.add('active');
       current = b.dataset.tab as Tab;
       render();

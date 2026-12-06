@@ -156,3 +156,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .tf-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 .tf-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border: 1px solid var(--border); border-radius: 4px; }
 .tf-chip button { padding: 0 4px; border: none; background: none; color: inherit; cursor: pointer; }
+
+/* right panel can be closed */
+body.side-hidden #side { display: none; }
+#tabs .side-close { flex: 0 0 28px; font-size: 16px; }
