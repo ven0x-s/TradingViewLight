@@ -25,11 +25,11 @@ select, input { background: var(--panel); color: var(--text); border: 1px solid 
 #wl-items li button { visibility: hidden; padding: 0 5px; color: var(--muted); }
 #wl-items li:hover button { visibility: visible; }
 #charts { flex: 1; display: flex; gap: 0; min-width: 0; }
-.chart-wrap { flex: 1; position: relative; min-width: 0; }
+.chart-wrap { flex: 1; position: relative; min-width: 0; overflow: hidden; }
 #charts.split .chart-wrap { border: 1px solid var(--border); }
 #charts.split .chart-wrap.active { border-color: #2962ff; }
 .chart-wrap .chart { position: absolute; inset: 0; }
-.legend { position: absolute; z-index: 3; top: 6px; left: 10px; display: flex; gap: 10px; align-items: baseline; pointer-events: none; font-size: 12px; }
+.legend { position: absolute; z-index: 3; top: 6px; left: 10px; display: flex; gap: 10px; align-items: baseline; pointer-events: none; font-size: 12px; right: 70px; overflow: hidden; white-space: nowrap; }
 .legend b { font-weight: 500; margin-left: 2px; }
 .lg-sym { font-size: 15px; font-weight: 600; }
 .lg-tf { color: var(--muted); }
@@ -144,3 +144,15 @@ body.light .filings a { color: #1d4ed8; }
 .dp-menu-save input { flex: 1; min-width: 0; }
 .dp-menu-save button { border: 1px solid var(--accent); color: var(--accent); }
 .draw-props .dp-row { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; }
+
+/* draggable divider between two charts */
+.split-handle { flex: 0 0 6px; cursor: col-resize; background: var(--border); opacity: .5; touch-action: none; }
+.split-handle:hover, .split-handle.dragging { background: #2962ff; opacity: .8; }
+body.resizing, body.resizing * { cursor: col-resize !important; user-select: none; }
+
+/* timeframe manager */
+.tf-add { display: flex; gap: 6px; margin: 8px 0; }
+.tf-add input { flex: 1; }
+.tf-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.tf-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border: 1px solid var(--border); border-radius: 4px; }
+.tf-chip button { padding: 0 4px; border: none; background: none; color: inherit; cursor: pointer; }

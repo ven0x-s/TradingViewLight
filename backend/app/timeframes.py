@@ -4,6 +4,7 @@ Every bar is a dict: {"time": epoch seconds (UTC), "open", "high", "low", "close
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -27,7 +28,35 @@ TIMEFRAMES: dict[str, int] = {
     "1M": 2592000,
 }
 
-INTRADAY = {k for k, v in TIMEFRAMES.items() if v < 86400}
+INTRADAY = {k for k, v in TIMEFRAMES.items() if v < 86400}  # defaults only, use is_intraday()
+
+# Custom timeframes from the GUI: a number plus s, m or h (for example 15s, 2m, 45m,
+# 8h). Daily and up stay 1D, 1W and 1M.
+_TF_RE = re.compile(r"^(\d{1,4})(s|m|h|D|W|M)$")
+_LIMITS = {"s": (1, 3600, 1), "m": (1, 1440, 60), "h": (1, 24, 3600)}
+
+
+def tf_seconds(tf: str) -> int | None:
+    """Seconds of a timeframe label, or None when it is not a valid timeframe."""
+    if tf in TIMEFRAMES:
+        return TIMEFRAMES[tf]
+    m = _TF_RE.match(tf or "")
+    if not m:
+        return None
+    n, u = int(m.group(1)), m.group(2)
+    if u in _LIMITS:
+        lo, hi, mult = _LIMITS[u]
+        return n * mult if lo <= n <= hi else None
+    return None  # 2D, 2W ... not supported
+
+
+def is_valid(tf: str) -> bool:
+    return tf_seconds(tf) is not None
+
+
+def is_intraday(tf: str) -> bool:
+    s = tf_seconds(tf)
+    return s is not None and s < 86400
 
 
 def _week_start(ts: int) -> int:
@@ -58,7 +87,7 @@ def bucket_start(ts: int, tf: str, anchor: str = "epoch", day_origin: int | None
         return _month_start(ts)
     if tf == "1D":
         return _day_start(ts)
-    sec = TIMEFRAMES[tf]
+    sec = tf_seconds(tf)
     if anchor == "session" and day_origin is not None:
         return day_origin + ((ts - day_origin) // sec) * sec
     return ts - ts % sec
@@ -73,7 +102,7 @@ def resample(bars: list[dict], tf: str, anchor: str = "epoch") -> list[dict]:
     day_origin = None
     for b in bars:
         t = int(b["time"])
-        if anchor == "session" and tf in INTRADAY:
+        if anchor == "session" and is_intraday(tf):
             k = datetime.fromtimestamp(t, NY).date()
             if k != day_key:
                 day_key, day_origin = k, t
@@ -106,7 +135,7 @@ def pick_base(target: str, available: list[str], aliases: dict[str, str] | None 
     native = aliases.get(target, target)
     if native in available:
         return native
-    tsec = TIMEFRAMES[target]
+    tsec = tf_seconds(target)
     best = None
     best_sec = 0
     for label, sec in ((a, _sec_of(a)) for a in available):
@@ -161,8 +190,8 @@ def cme_trade_date(ts: int) -> int:
 
 
 def cme_bucket(ts: int, tf: str) -> int:
-    if tf in INTRADAY:
-        sec = TIMEFRAMES[tf]
+    if is_intraday(tf):
+        sec = tf_seconds(tf)
         start = cme_session_start(ts)
         return start + ((ts - start) // sec) * sec
     td = cme_trade_date(ts)

@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import ibkr
 from .openbb_data import NoData, stock_bars
-from .timeframes import TIMEFRAMES, resample_cme
+from .timeframes import is_valid, resample_cme, tf_seconds
 
 log = logging.getLogger("lwtv.futures")
 
@@ -30,25 +30,37 @@ FUTURES: dict[str, tuple[str, str]] = {
 
 # target timeframe -> (IB bar size, history duration, live duration)
 # IB minute and hour bars are clock aligned, which equals the 18:00 New York session
-# alignment. 2h to 6h are built from 1 hour bars and 1W/1M from daily bars with the
-# CME session rules, so they match TradingView.
-_PLAN: dict[str, tuple[str, str, str]] = {
-    "30s": ("30 secs", "1 D", "1800 S"),
-    "1m": ("1 min", "3 D", "1800 S"),
-    "5m": ("5 mins", "20 D", "1 D"),
-    "10m": ("10 mins", "30 D", "1 D"),
-    "15m": ("15 mins", "40 D", "1 D"),
-    "30m": ("30 mins", "2 M", "1 D"),
-    "1h": ("1 hour", "6 M", "2 D"),
-    "2h": ("1 hour", "1 Y", "2 D"),
-    "3h": ("1 hour", "1 Y", "2 D"),
-    "4h": ("1 hour", "1 Y", "2 D"),
-    "6h": ("1 hour", "1 Y", "2 D"),
-    "1D": ("1 day", "5 Y", "5 D"),
-    "1W": ("1 day", "10 Y", "1 M"),
-    "1M": ("1 day", "15 Y", "2 M"),
-}
-_NATIVE = {"30s", "1m", "5m", "10m", "15m", "30m", "1h", "1D"}
+# alignment. Other intraday timeframes (2h, 45m, 15s ...) are built from the largest IB
+# bar size that divides them, 1W/1M from daily bars, all with the CME session rules.
+_IB_BASES: list[tuple[str, int, str, str]] = [  # bar size, seconds, history, live
+    ("1 hour", 3600, "1 Y", "2 D"),
+    ("30 mins", 1800, "2 M", "1 D"),
+    ("20 mins", 1200, "40 D", "1 D"),
+    ("15 mins", 900, "40 D", "1 D"),
+    ("10 mins", 600, "30 D", "1 D"),
+    ("5 mins", 300, "20 D", "1 D"),
+    ("3 mins", 180, "10 D", "1 D"),
+    ("2 mins", 120, "5 D", "1 D"),
+    ("1 min", 60, "3 D", "1800 S"),
+    ("30 secs", 30, "1 D", "1800 S"),
+    ("15 secs", 15, "14400 S", "1800 S"),
+    ("10 secs", 10, "14400 S", "1800 S"),
+    ("5 secs", 5, "3600 S", "1800 S"),
+]
+_DAILY = {"1D": ("1 day", "5 Y", "5 D"), "1W": ("1 day", "10 Y", "1 M"), "1M": ("1 day", "15 Y", "2 M")}
+
+
+def _plan(tf: str) -> tuple[str, str, str, bool]:
+    """(bar size, history duration, live duration, native) for a timeframe."""
+    if tf in _DAILY:
+        size, hist, live = _DAILY[tf]
+        return size, hist, live, tf == "1D"
+    sec = tf_seconds(tf)
+    for size, s, hist, live in _IB_BASES:
+        if sec % s == 0:
+            return size, hist, live, s == sec
+    raise NoData(f"{tf} cannot be built from IBKR bars")
+
 
 _front: dict[str, tuple[float, object, object]] = {}  # root -> (time, ContFuture, Future)
 
@@ -99,14 +111,14 @@ def _to_bars(ib_bars) -> list[dict]:
 
 
 def _shape(base: list[dict], tf: str) -> list[dict]:
-    return base if tf in _NATIVE else resample_cme(base, tf)
+    return base if _plan(tf)[3] else resample_cme(base, tf)
 
 
 async def _ib_history(symbol: str, tf: str) -> dict:
     ib = await ibkr.get_ib()
     root = FUTURES[symbol][0]
     cf, fut = await _contracts(ib, root)
-    size, duration, _ = _PLAN[tf]
+    size, duration, _, native = _plan(tf)
     bars = await ib.reqHistoricalDataAsync(
         cf, endDateTime="", durationStr=duration, barSizeSetting=size,
         whatToShow="TRADES", useRTH=False, formatDate=2, timeout=60,
@@ -116,7 +128,7 @@ async def _ib_history(symbol: str, tf: str) -> dict:
         raise NoData(f"IBKR returned no bars for {root} ({ibkr.status()['last_error'] or 'no reason given'})")
     return {
         "bars": _shape(base, tf)[-5000:],
-        "source": f"IBKR CME {getattr(fut, 'localSymbol', '') or root} ({size}{'' if tf in _NATIVE else ' resampled to ' + tf})",
+        "source": f"IBKR CME {getattr(fut, 'localSymbol', '') or root} ({size}{'' if native else ' resampled to ' + tf})",
         "delayed": False,
         "exchange": "CME via IBKR",
     }
@@ -124,7 +136,7 @@ async def _ib_history(symbol: str, tf: str) -> dict:
 
 async def history(symbol: str, tf: str) -> dict:
     symbol = symbol.upper()
-    if tf not in TIMEFRAMES:
+    if not is_valid(tf):
         raise NoData(f"unknown timeframe {tf}")
     try:
         return await _ib_history(symbol, tf)
@@ -137,8 +149,8 @@ async def history(symbol: str, tf: str) -> dict:
         log.exception("IBKR history %s %s failed", symbol, tf)
         reason = f"IBKR failed: {type(e).__name__}"
     # fallback: delayed yfinance continuous contract
-    if tf == "30s":
-        raise NoData(f"30s needs IBKR. {reason}")
+    if tf_seconds(tf) < 60:
+        raise NoData(f"{tf} needs IBKR. {reason}")
     res = await run_in_threadpool(stock_bars, FUTURES[symbol][1], tf, "cme")
     res["source"] = f"yfinance {FUTURES[symbol][1]}, delayed. Live: start TWS or IB Gateway ({reason})"
     res["exchange"] = "yfinance (vertraagd)"
@@ -160,7 +172,7 @@ async def live(symbol: str, tf: str) -> AsyncIterator[dict]:
         return
     root = FUTURES[symbol][0]
     cf, fut = await _contracts(ib, root)
-    size, _, live_dur = _PLAN[tf]
+    size, _, live_dur, _native = _plan(tf)
     bars = await ib.reqHistoricalDataAsync(
         fut, endDateTime="", durationStr=live_dur, barSizeSetting=size,
         whatToShow="TRADES", useRTH=False, formatDate=2, keepUpToDate=True, timeout=60,

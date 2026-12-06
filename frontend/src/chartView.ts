@@ -21,7 +21,7 @@ import { attachSessionLevels, type KillzoneConfig, type SessionLevelsHandle } fr
 import { bollinger, ema, macd, rsi, sma } from './indicators/ta';
 import { esc } from './panels';
 import { isLight, type Theme } from './theme';
-import { TF_SECONDS, TIMEFRAMES, isCrypto, isFuture, type Bar, type Timeframe } from './types';
+import { isCrypto, isFuture, tfSec, tfSeconds, type Bar, type Timeframe } from './types';
 
 export type IndKey = 'vol' | 'sma20' | 'sma50' | 'ema200' | 'bb' | 'rsi' | 'macd' | 'kz';
 export const IND_LABELS: Record<IndKey, string> = {
@@ -81,7 +81,7 @@ export class ChartView {
     const key = (k: string) => localStorage.getItem(this.lsKey(k)) ?? (index === 0 ? localStorage.getItem(`lwtv.${k}`) : null);
     this.symbol = key('symbol') ?? (index === 0 ? 'NQ1!' : 'ES1!');
     const tf = key('tf') as Timeframe | null;
-    this.tf = tf && TIMEFRAMES.includes(tf) ? tf : '15m';
+    this.tf = tf && tfSeconds(tf) !== null ? tf : '15m';
     let savedInd: Partial<Record<IndKey, boolean>> = {};
     try { savedInd = JSON.parse(key('ind') ?? '{}'); } catch { /* ignore */ }
     this.ind = { ...IND_DEFAULT, ...savedInd };
@@ -282,7 +282,7 @@ export class ChartView {
   }
 
   private syncSessions() {
-    const sec = TF_SECONDS[this.tf];
+    const sec = tfSec(this.tf);
     if (!this.bars.length) { this.sessions?.update([], sec); return; }
     if (!this.sessions) {
       this.sessions = attachSessionLevels(this.chart, this.candles, this.bars, sec, { onAlert: e => this.hooks.toast(`${this.symbol}: ${e.message}`) });
@@ -292,7 +292,7 @@ export class ChartView {
   }
 
   // ------------------------------------------------------------------ time and legend
-  get dailyOrMore() { return TF_SECONDS[this.tf] >= 86400; }
+  get dailyOrMore() { return tfSec(this.tf) >= 86400; }
 
   private dtf(opts: Intl.DateTimeFormatOptions) {
     const tz = this.dailyOrMore ? 'UTC' : this.hooks.tz();
@@ -307,7 +307,7 @@ export class ChartView {
     if (kind === 'full') {
       return this.dailyOrMore
         ? this.dtf({ weekday: 'short', day: '2-digit', month: 'short', year: '2-digit' }).format(d)
-        : this.dtf({ weekday: 'short', day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit', second: this.tf === '30s' ? '2-digit' : undefined }).format(d);
+        : this.dtf({ weekday: 'short', day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit', second: tfSec(this.tf) < 60 ? '2-digit' : undefined }).format(d);
     }
     switch (kind) {
       case TickMarkType.Year: return this.dtf({ year: 'numeric' }).format(d);
@@ -373,7 +373,7 @@ export class ChartView {
       this.bars = [];
       this.source = '';
       this.candles.setData([]);
-      this.drawings.setData([], TF_SECONDS[this.tf]);
+      this.drawings.setData([], tfSec(this.tf));
       this.computeIndicators();
       this.syncSessions();
       this.showNoData(r.detail);
@@ -388,7 +388,7 @@ export class ChartView {
     this.exchange = r.data.exchange ?? '';
     this.applyPriceFormat();
     this.candles.setData(this.bars);
-    this.drawings.setData(this.bars, TF_SECONDS[this.tf]);
+    this.drawings.setData(this.bars, tfSec(this.tf));
     this.computeIndicators();
     this.syncSessions();
     this.chart.timeScale().fitContent();
@@ -417,14 +417,14 @@ export class ChartView {
     if (last && b.time === last.time) this.bars[this.bars.length - 1] = b;
     else this.bars.push(b);
     this.candles.update(b);
-    if (!last || b.time !== last.time) this.drawings.setData(this.bars, TF_SECONDS[this.tf]);
+    if (!last || b.time !== last.time) this.drawings.setData(this.bars, tfSec(this.tf));
     if (this.ind.vol) this.volume.update({ time: b.time, value: b.volume ?? 0, color: this.volColor(b) });
     this.drawLegend();
     this.scheduleRecompute();
   }
 
   private startPolling(id: number) {
-    if (TF_SECONDS[this.tf] >= 86400) return;
+    if (tfSec(this.tf) >= 86400) return;
     // yfinance is delayed and has no stream: refresh once a minute
     this.pollTimer = window.setInterval(async () => {
       const r = await fetchBars(this.symbol, this.tf);

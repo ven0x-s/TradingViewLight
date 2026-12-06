@@ -17,7 +17,7 @@ load_dotenv(ROOT / ".env")
 
 from . import crypto, futures, ibkr, openbb_data, settings  # noqa: E402
 from .openbb_data import NoData  # noqa: E402
-from .timeframes import TIMEFRAMES  # noqa: E402
+from .timeframes import TIMEFRAMES, is_valid  # noqa: E402
 
 LOG_DIR = ROOT / "logs"
 LOG_DIR.mkdir(exist_ok=True)
@@ -119,7 +119,7 @@ async def ibkr_test(req: Request):
 
 @app.get("/api/bars")
 async def bars(symbol: str = Query(..., min_length=1, max_length=40), tf: str = "1h"):
-    if tf not in TIMEFRAMES:
+    if not is_valid(tf):
         return no_data(f"unknown timeframe {tf}", 400)
     try:
         if is_crypto(symbol):
@@ -187,7 +187,7 @@ async def centralbanks():
 @app.websocket("/ws/live")
 async def ws_live(ws: WebSocket, symbol: str, tf: str = "1m"):
     await ws.accept()
-    if tf not in TIMEFRAMES or not (is_crypto(symbol) or futures.is_future(symbol)):
+    if not is_valid(tf) or not (is_crypto(symbol) or futures.is_future(symbol)):
         await ws.send_json({"type": "error", "message": "live stream is for crypto pairs (BTC/USDT) and NQ1!, ES1!, MNQ1!, MES1!"})
         await ws.close()
         return

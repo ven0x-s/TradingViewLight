@@ -4,7 +4,7 @@ import { ChartView, IND_LABELS, type IndKey } from './chartView';
 import { renderKillzoneSettings } from './indicators/sessions';
 import { esc, initTabs, initWatchlist, loadHealth, refreshTab, showTicker } from './panels';
 import { isLight, loadTheme, renderThemeEditor, saveTheme, type Theme } from './theme';
-import { TIMEFRAMES, isCrypto, isFuture } from './types';
+import { TIMEFRAMES, isCrypto, isFuture, tfSeconds } from './types';
 
 // ---------------------------------------------------------------- global state
 const LS = (k: string) => `lwtv.${k}`;
@@ -12,6 +12,26 @@ let tz = localStorage.getItem(LS('tz')) ?? 'Europe/Amsterdam';
 let theme: Theme = loadTheme();
 let layout = Number(localStorage.getItem(LS('layout')) ?? '1') === 2 ? 2 : 1;
 const views: ChartView[] = [];
+
+// ---------------------------------------------------------------- timeframes the user wants in the toolbar
+function loadTfs(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(LS('tfs')) ?? 'null');
+    if (Array.isArray(v)) {
+      const ok = v.filter((t): t is string => typeof t === 'string' && tfSeconds(t) !== null);
+      if (ok.length) return sortTfs(ok);
+    }
+  } catch { /* fall back to defaults */ }
+  return [...TIMEFRAMES];
+}
+function sortTfs(list: string[]): string[] {
+  return [...new Set(list)].sort((a, b) => (tfSeconds(a) ?? 0) - (tfSeconds(b) ?? 0));
+}
+let tfs = loadTfs();
+function saveTfs(list: string[]) {
+  tfs = sortTfs(list);
+  localStorage.setItem(LS('tfs'), JSON.stringify(tfs));
+}
 let active: ChartView;
 
 const chartsEl = document.getElementById('charts')!;
@@ -63,10 +83,57 @@ function buildLayout() {
     void v.load();
   }
   chartsEl.classList.toggle('split', layout === 2);
+  setupSplit();
   const keep = active && views.includes(active) ? active : views[0];
   active = undefined as unknown as ChartView;
   setActive(keep);
   localStorage.setItem(LS('layout'), String(layout));
+}
+
+// ---------------------------------------------------------------- draggable divider between two charts
+let splitHandle: HTMLDivElement | undefined;
+let splitPct = 50;
+function applySplit(pct: number) {
+  if (views.length < 2) return;
+  splitPct = pct;
+  views[0].root.style.flex = `0 0 ${pct}%`;
+  views[1].root.style.flex = '1 1 0';
+}
+function setupSplit() {
+  splitHandle?.remove();
+  splitHandle = undefined;
+  if (views.length < 2) { views[0]?.root.style.removeProperty('flex'); return; }
+  const h = document.createElement('div');
+  h.className = 'split-handle';
+  h.title = 'Sleep om de charts groter of kleiner te maken (dubbelklik: 50/50)';
+  views[0].root.after(h);
+  splitHandle = h;
+  const saved = Number(localStorage.getItem(LS('split')) ?? '50');
+  applySplit(Number.isFinite(saved) ? Math.min(85, Math.max(15, saved)) : 50);
+  h.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    h.setPointerCapture(e.pointerId);
+    h.classList.add('dragging');
+    document.body.classList.add('resizing');
+    const rect = chartsEl.getBoundingClientRect();
+    let pct = splitPct;
+    const move = (ev: PointerEvent) => {
+      pct = Math.min(85, Math.max(15, ((ev.clientX - rect.left) / rect.width) * 100));
+      applySplit(pct);
+    };
+    const up = () => {
+      h.removeEventListener('pointermove', move);
+      h.removeEventListener('pointerup', up);
+      h.removeEventListener('pointercancel', up);
+      h.classList.remove('dragging');
+      document.body.classList.remove('resizing');
+      localStorage.setItem(LS('split'), pct.toFixed(1));
+    };
+    h.addEventListener('pointermove', move);
+    h.addEventListener('pointerup', up);
+    h.addEventListener('pointercancel', up);
+  });
+  h.addEventListener('dblclick', () => { applySplit(50); localStorage.setItem(LS('split'), '50'); });
 }
 
 // ---------------------------------------------------------------- toolbar (acts on the active chart)
@@ -87,14 +154,20 @@ function drawToolbar() {
   if (!active) return;
   if (document.activeElement !== symbolInput) symbolInput.value = active.symbol;
   tfBox.innerHTML = '';
-  for (const tf of TIMEFRAMES) {
+  const shown = tfs.includes(active.tf) ? tfs : sortTfs([...tfs, active.tf]);
+  for (const tf of shown) {
     const b = document.createElement('button');
     b.textContent = tf;
     if (tf === active.tf) b.classList.add('active');
-    if (tf === '30s' && !isCrypto(active.symbol)) b.title = isFuture(active.symbol) ? '30s werkt als TWS of IB Gateway draait' : '30s bestaat niet voor aandelen (yfinance heeft geen data onder 1 minuut)';
+    if ((tfSeconds(tf) ?? 60) < 60 && !isCrypto(active.symbol)) b.title = isFuture(active.symbol) ? `${tf} werkt als TWS of IB Gateway draait` : `${tf} bestaat niet voor aandelen (yfinance heeft geen data onder 1 minuut)`;
     b.onclick = () => active.setTf(tf);
     tfBox.append(b);
   }
+  const cfg = document.createElement('button');
+  cfg.textContent = '+';
+  cfg.title = 'Timeframes toevoegen of verwijderen';
+  cfg.onclick = openTfSettings;
+  tfBox.append(cfg);
   indBox.innerHTML = '';
   for (const k of Object.keys(IND_LABELS) as IndKey[]) {
     const b = document.createElement('button');
@@ -217,6 +290,62 @@ function openKzSettings() {
   // settings are shared: apply to every chart
   const cleanup = renderKillzoneSettings(m.body, kz.getConfig(), c => views.forEach(v => v.setKillzoneConfig(c)));
   m.setOnClose(() => cleanup?.());
+}
+
+function openTfSettings() {
+  const m = modal('Timeframes', 420);
+  const draw = () => {
+    m.body.innerHTML = '';
+    const hint = document.createElement('p');
+    hint.className = 'muted';
+    hint.textContent = 'Voeg je eigen timeframe toe, bijvoorbeeld 15s, 3m, 45m, 90m of 8h. Eenheden: s, m, h, en 1D, 1W, 1M.';
+    m.body.append(hint);
+    const row = document.createElement('div');
+    row.className = 'tf-add';
+    const inp = document.createElement('input');
+    inp.placeholder = 'bijv. 45m';
+    inp.maxLength = 6;
+    const add = document.createElement('button');
+    add.textContent = 'Toevoegen';
+    const doAdd = () => {
+      let v = inp.value.trim().replace(/\s+/g, '');
+      v = v.replace(/^(\d+)([dwDW])$/, (_, n, u) => n + u.toUpperCase()).replace(/^(\d+)(M|mo)$/i, (x, n, u) => (u === 'm' ? x : n + 'M'));
+      if (tfSeconds(v) === null) { toast(`"${inp.value}" is geen geldige timeframe. Gebruik bijv. 15s, 3m, 90m, 8h, 1D, 1W of 1M.`); return; }
+      if (tfs.includes(v)) { toast(`${v} staat er al in.`); return; }
+      saveTfs([...tfs, v]);
+      drawToolbar();
+      draw();
+    };
+    add.onclick = doAdd;
+    inp.onkeydown = e => { if (e.key === 'Enter') doAdd(); };
+    row.append(inp, add);
+    m.body.append(row);
+    const list = document.createElement('div');
+    list.className = 'tf-list';
+    for (const tf of tfs) {
+      const chip = document.createElement('span');
+      chip.className = 'tf-chip';
+      chip.textContent = tf;
+      const x = document.createElement('button');
+      x.textContent = '×';
+      x.title = `${tf} verwijderen`;
+      x.onclick = () => {
+        if (tfs.length <= 1) { toast('Er moet minstens één timeframe overblijven.'); return; }
+        saveTfs(tfs.filter(t => t !== tf));
+        drawToolbar();
+        draw();
+      };
+      chip.append(x);
+      list.append(chip);
+    }
+    m.body.append(list);
+    const reset = document.createElement('button');
+    reset.textContent = 'Standaard terugzetten';
+    reset.onclick = () => { saveTfs([...TIMEFRAMES]); drawToolbar(); draw(); };
+    m.body.append(reset);
+    setTimeout(() => inp.focus(), 0);
+  };
+  draw();
 }
 
 function openColors() {
