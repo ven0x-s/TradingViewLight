@@ -373,7 +373,7 @@ function drawTfButtons() {
     const b = document.createElement('button');
     b.textContent = tf;
     if (tf === state.tf) b.classList.add('active');
-    if (tf === '30s' && !isCrypto(state.symbol)) b.title = isFuture(state.symbol) ? '30s werkt met DATABENTO_API_KEY' : '30s bestaat niet voor aandelen (yfinance heeft geen data onder 1 minuut)';
+    if (tf === '30s' && !isCrypto(state.symbol)) b.title = isFuture(state.symbol) ? '30s werkt als TWS of IB Gateway draait' : '30s bestaat niet voor aandelen (yfinance heeft geen data onder 1 minuut)';
     b.onclick = () => { state.tf = tf; load(); };
     tfBox.append(b);
   }

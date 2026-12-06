@@ -9,4 +9,4 @@ ccxt>=4.4
 fastapi>=0.115
 uvicorn[standard]>=0.30
 python-dotenv>=1.0
-databento>=0.60
+ib_async>=2.0

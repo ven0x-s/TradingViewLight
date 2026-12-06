@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
 
-from . import crypto, futures, openbb_data  # noqa: E402
+from . import crypto, futures, ibkr, openbb_data  # noqa: E402
 from .openbb_data import NoData  # noqa: E402
 from .timeframes import TIMEFRAMES  # noqa: E402
 
@@ -34,6 +34,7 @@ async def lifespan(app: FastAPI):
     asyncio.get_running_loop().run_in_executor(None, _warm)
     yield
     await crypto.close_all()
+    await ibkr.close()
 
 
 def _warm():
@@ -61,7 +62,8 @@ def health():
     # never return key values, only whether they are set
     return {
         "ok": True,
-        "keys": {"FRED_API_KEY": bool(os.getenv("FRED_API_KEY")), "GEMINI_API_KEY": bool(os.getenv("GEMINI_API_KEY")), "DATABENTO_API_KEY": futures.has_key()},
+        "keys": {"FRED_API_KEY": bool(os.getenv("FRED_API_KEY")), "GEMINI_API_KEY": bool(os.getenv("GEMINI_API_KEY"))},
+        "ibkr": ibkr.status(),
         "crypto_exchange": crypto._chosen,
         "timeframes": list(TIMEFRAMES),
     }
@@ -75,7 +77,7 @@ async def bars(symbol: str = Query(..., min_length=1, max_length=40), tf: str = 
         if is_crypto(symbol):
             return await crypto.history(symbol, tf)
         if futures.is_future(symbol):
-            return await run_in_threadpool(futures.history, symbol, tf)
+            return await futures.history(symbol, tf)
         return await run_in_threadpool(openbb_data.stock_bars, symbol.upper(), tf)
     except NoData as e:
         return no_data(str(e))
