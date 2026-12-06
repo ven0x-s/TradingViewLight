@@ -4,6 +4,7 @@ Every bar is a dict: {"time": epoch seconds (UTC), "open", "high", "low", "close
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -27,7 +28,35 @@ TIMEFRAMES: dict[str, int] = {
     "1M": 2592000,
 }
 
-INTRADAY = {k for k, v in TIMEFRAMES.items() if v < 86400}
+INTRADAY = {k for k, v in TIMEFRAMES.items() if v < 86400}  # defaults only, use is_intraday()
+
+# Custom timeframes from the GUI: a number plus s, m or h (for example 15s, 2m, 45m,
+# 8h). Daily and up stay 1D, 1W and 1M.
+_TF_RE = re.compile(r"^(\d{1,4})(s|m|h|D|W|M)$")
+_LIMITS = {"s": (1, 3600, 1), "m": (1, 1440, 60), "h": (1, 24, 3600)}
+
+
+def tf_seconds(tf: str) -> int | None:
+    """Seconds of a timeframe label, or None when it is not a valid timeframe."""
+    if tf in TIMEFRAMES:
+        return TIMEFRAMES[tf]
+    m = _TF_RE.match(tf or "")
+    if not m:
+        return None
+    n, u = int(m.group(1)), m.group(2)
+    if u in _LIMITS:
+        lo, hi, mult = _LIMITS[u]
+        return n * mult if lo <= n <= hi else None
+    return None  # 2D, 2W ... not supported
+
+
+def is_valid(tf: str) -> bool:
+    return tf_seconds(tf) is not None
+
+
+def is_intraday(tf: str) -> bool:
+    s = tf_seconds(tf)
+    return s is not None and s < 86400
 
 
 def _week_start(ts: int) -> int:
@@ -58,7 +87,7 @@ def bucket_start(ts: int, tf: str, anchor: str = "epoch", day_origin: int | None
         return _month_start(ts)
     if tf == "1D":
         return _day_start(ts)
-    sec = TIMEFRAMES[tf]
+    sec = tf_seconds(tf)
     if anchor == "session" and day_origin is not None:
         return day_origin + ((ts - day_origin) // sec) * sec
     return ts - ts % sec
@@ -73,7 +102,7 @@ def resample(bars: list[dict], tf: str, anchor: str = "epoch") -> list[dict]:
     day_origin = None
     for b in bars:
         t = int(b["time"])
-        if anchor == "session" and tf in INTRADAY:
+        if anchor == "session" and is_intraday(tf):
             k = datetime.fromtimestamp(t, NY).date()
             if k != day_key:
                 day_key, day_origin = k, t
@@ -106,7 +135,7 @@ def pick_base(target: str, available: list[str], aliases: dict[str, str] | None 
     native = aliases.get(target, target)
     if native in available:
         return native
-    tsec = TIMEFRAMES[target]
+    tsec = tf_seconds(target)
     best = None
     best_sec = 0
     for label, sec in ((a, _sec_of(a)) for a in available):
@@ -137,3 +166,58 @@ def _sec_of(label: str) -> int | None:
     if u not in _UNIT:
         return None
     return n * _UNIT[u]
+
+
+# ---------------------------------------------------------------- CME futures sessions
+# CME Globex equity futures trade 18:00 to 17:00 New York time. TradingView anchors
+# NQ1!/ES1! bars to the 18:00 session open, and labels a daily bar with the trading
+# date (the day the session ends). We do the same.
+
+def cme_session_start(ts: int) -> int:
+    d = datetime.fromtimestamp(ts, NY)
+    s = d.replace(hour=18, minute=0, second=0, microsecond=0)
+    if d < s:
+        s = s - timedelta(days=1)
+    # rebuild from wall clock so DST changes resolve to the right UTC offset
+    s = datetime(s.year, s.month, s.day, 18, 0, tzinfo=NY)
+    return int(s.timestamp())
+
+
+def cme_trade_date(ts: int) -> int:
+    """Midnight UTC of the trading date that ts belongs to."""
+    s = datetime.fromtimestamp(cme_session_start(ts), NY) + timedelta(days=1)
+    return int(datetime(s.year, s.month, s.day, tzinfo=timezone.utc).timestamp())
+
+
+def cme_bucket(ts: int, tf: str) -> int:
+    if is_intraday(tf):
+        sec = tf_seconds(tf)
+        start = cme_session_start(ts)
+        return start + ((ts - start) // sec) * sec
+    td = cme_trade_date(ts)
+    if tf == "1D":
+        return td
+    if tf == "1W":
+        return _week_start(td)
+    return _month_start(td)
+
+
+def resample_cme(bars: list[dict], tf: str) -> list[dict]:
+    out: list[dict] = []
+    cur: dict | None = None
+    for b in bars:
+        start = cme_bucket(int(b["time"]), tf)
+        if cur is None or cur["time"] != start:
+            if cur is not None:
+                out.append(cur)
+            cur = {k: b[k] for k in ("open", "high", "low", "close")}
+            cur["time"] = start
+            cur["volume"] = b.get("volume") or 0.0
+        else:
+            cur["high"] = max(cur["high"], b["high"])
+            cur["low"] = min(cur["low"], b["low"])
+            cur["close"] = b["close"]
+            cur["volume"] += b.get("volume") or 0.0
+    if cur is not None:
+        out.append(cur)
+    return out

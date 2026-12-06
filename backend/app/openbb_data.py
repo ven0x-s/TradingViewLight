@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from typing import Any
 
-from .timeframes import TIMEFRAMES, resample
+from .timeframes import is_intraday, is_valid, resample, resample_cme, tf_seconds
 
 log = logging.getLogger("lwtv.openbb")
 
@@ -33,6 +33,15 @@ def _obb():
         except Exception as e:  # pragma: no cover
             log.error("could not set FRED key in OpenBB: %s", type(e).__name__)
     return obb
+
+
+def set_fred_key(key: str) -> None:
+    """Apply a FRED key changed from the GUI without a restart."""
+    if _obb.cache_info().currsize:
+        try:
+            _obb().user.credentials.fred_api_key = key or None
+        except Exception as e:
+            log.error("could not update FRED key in OpenBB: %s", type(e).__name__)
 
 
 def _route(*paths: str):
@@ -90,12 +99,20 @@ _YF_PLAN: dict[str, tuple[str, int | None]] = {
 }
 
 
-def stock_bars(symbol: str, tf: str) -> dict:
-    if tf not in TIMEFRAMES:
+_YF_BASES = [("1h", 3600, 729), ("30m", 1800, 59), ("15m", 900, 59), ("5m", 300, 59), ("1m", 60, 7)]
+
+
+def stock_bars(symbol: str, tf: str, anchor: str = "session") -> dict:
+    if not is_valid(tf):
         raise NoData(f"unknown timeframe {tf}")
-    if tf == "30s":
-        raise NoData("30s is not available for stocks: yfinance has no data below 1 minute")
-    interval, days = _YF_PLAN[tf]
+    if tf_seconds(tf) < 60:
+        raise NoData(f"{tf} is not available here: yfinance has no data below 1 minute")
+    if tf in _YF_PLAN:
+        interval, days = _YF_PLAN[tf]
+    else:
+        # custom intraday timeframe: the largest yfinance interval that divides it
+        sec = tf_seconds(tf)
+        interval, days = next((i, d) for i, s, d in _YF_BASES if sec % s == 0)
     start = (date.today() - timedelta(days=days)).isoformat() if days else "1990-01-01"
     fn = _route("equity.price.historical", "yfinance.equity.price.historical")
     try:
@@ -122,7 +139,7 @@ def stock_bars(symbol: str, tf: str) -> dict:
     bars.sort(key=lambda b: b["time"])
     native = {"1m", "5m", "15m", "30m", "1h", "1D", "1W", "1M"}
     if tf not in native:
-        bars = resample(bars, tf, anchor="session")
+        bars = resample_cme(bars, tf) if anchor == "cme" else resample(bars, tf, anchor="session")
     return {"bars": bars, "source": f"OpenBB yfinance ({interval}{'' if tf in native else ' resampled to ' + tf})", "delayed": True}
 
 

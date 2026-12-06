@@ -9,7 +9,7 @@ from typing import AsyncIterator
 import ccxt.async_support as ccxt_async
 import ccxt.pro as ccxtpro
 
-from .timeframes import TIMEFRAMES, bucket_start, pick_base, resample
+from .timeframes import TIMEFRAMES, bucket_start, pick_base, resample, tf_seconds
 
 log = logging.getLogger("lwtv.crypto")
 
@@ -77,7 +77,7 @@ async def history(symbol: str, tf: str, target_bars: int = 1500) -> dict:
     if base is None:
         raise ValueError(f"{tf} is not available on {ex.id} (smallest candle there is {min(ex.timeframes, key=_ccxt_sec)}); 30s needs Binance")
     base_sec = TIMEFRAMES.get(base) or _ccxt_sec(base)
-    tf_sec = TIMEFRAMES[tf]
+    tf_sec = tf_seconds(tf)
     factor = 1 if tf_sec <= base_sec else max(1, tf_sec // base_sec)
     want = min(target_bars * factor, 10000)
     page = 1000 if ex.id == "binance" else 720 if ex.id == "kraken" else 300
