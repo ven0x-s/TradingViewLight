@@ -31,9 +31,29 @@ Alleen in `.env` (staat in `.gitignore`, wordt nooit gelogd of teruggestuurd):
 * Crypto live via Binance. Is Binance geblokkeerd, dan schakelt de backend automatisch naar Kraken en daarna Coinbase.
 * Aandelen zijn vertraagd (yfinance) en verversen elke minuut.
 * Killzones (sessie highs en lows: Asia, London, NY AM, NY Lunch, NY PM) met instellingen achter het tandwiel.
-* Volume, SMA 20/50, EMA 200, Bollinger, RSI en MACD (eigen panes), horizontale lijnen (Alt+H), watchlist, tijdzone keuze.
+* Volume, SMA 20/50, EMA 200, Bollinger, RSI en MACD (eigen panes), watchlist, tijdzone keuze.
+* Teken en meettools in de linker balk (zie hieronder).
 * Zijpanelen: Info (quote of live ticker), Macro (FRED), Filings (SEC), Centrale banken (Fed, ECB, IMF).
 * Faalt een bron, dan staat er "no data" en gaat de fout naar `logs/backend.log`. Er worden nooit getallen verzonnen.
+
+## Tekenen en meten
+
+| Tool | Sneltoets | Gebruik |
+|---|---|---|
+| Trendlijn | Alt+T | twee klikken, of klikken en slepen |
+| Horizontale ray | Alt+J | één klik, loopt naar rechts |
+| Horizontale lijn | Alt+H | één klik |
+| Rechthoek / zone | Alt+R | twee klikken of slepen. Knoppen FVG, iFVG en OB zetten kleur en label |
+| Long positie | Alt+L | één klik op de entry. Sleep entry, stop, target en de rechterrand |
+| Short positie | Alt+S | idem |
+| Meten | Alt+M of Shift + klik | prijs, %, ticks, aantal bars, tijdsduur en $ per contract |
+
+* Klik een tekening om te selecteren: dan verschijnt een balk met kleur, dikte, label, doortrekken naar rechts, dupliceren en verwijderen. Delete verwijdert, Esc annuleert, Ctrl+Z maakt ongedaan.
+* Magneet (U vormig icoon) snapt punten naar open, high, low of close van de bar. Handig voor FVG's.
+* Long/short rekent risk/reward, ticks en dollars. Voor NQ, ES, MNQ en MES (`NQ1!`, `ES=F`, `MNQZ6` enz.) gebruikt hij de CME tick waarden (NQ $5, ES $12.50, MNQ $0.50, MES $1.25 per 0.25 punt) en rekent het aantal contracten uit op basis van account en risico % (instelbaar in de balk). Voor andere symbolen toont hij alleen punten, % en ticks.
+* Tekeningen worden per symbool bewaard in de browser (localStorage) en hangen aan tijd en prijs, dus ze staan op elke timeframe op dezelfde plek.
+
+Tests: `cd frontend && npx vitest run`.
 
 ## Mappen
 
@@ -45,5 +65,6 @@ backend/app/timeframes.py   timeframes en resampler
 frontend/src/main.ts        chart, toolbar, live updates
 frontend/src/panels.ts      zijpanelen en watchlist
 frontend/src/indicators/    ta.ts en sessions/ (killzones)
+frontend/src/drawings/      teken en meettools (manager, renderer, toolbar)
 scripts/dev.py              start alles (make dev / dev.bat)
 ```
