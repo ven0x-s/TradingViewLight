@@ -2,6 +2,7 @@ import './style.css';
 import { getJson } from './api';
 import { ChartView, IND_LABELS, type IndKey } from './chartView';
 import { renderKillzoneSettings } from './indicators/sessions';
+import { renderSmtSettings } from './indicators/smt';
 import { esc, initTabs, initWatchlist, loadHealth, refreshTab, showTicker } from './panels';
 import { isLight, loadTheme, renderThemeEditor, saveTheme, type Theme } from './theme';
 import { TIMEFRAMES, isCrypto, isFuture, tfSeconds } from './types';
@@ -182,6 +183,13 @@ function drawToolbar() {
       s.onclick = openKzSettings;
       indBox.append(s);
     }
+    if (k === 'smt') {
+      const s = document.createElement('button');
+      s.textContent = '⚙';
+      s.title = 'SMT instellingen';
+      s.onclick = openSmtSettings;
+      indBox.append(s);
+    }
   }
   const lb = document.getElementById('tool-layout')!;
   lb.classList.toggle('active', layout === 2);
@@ -300,6 +308,15 @@ function openKzSettings() {
   const m = modal('Killzones & Pivots');
   // settings are shared: apply to every chart
   const cleanup = renderKillzoneSettings(m.body, kz.getConfig(), c => views.forEach(v => v.setKillzoneConfig(c)));
+  m.setOnClose(() => cleanup?.());
+}
+
+function openSmtSettings() {
+  const smt = active.smt;
+  if (!smt) { toast('Laad eerst data, dan kun je SMT instellen.'); return; }
+  const m = modal('SMT divergence');
+  // settings are shared: apply to every chart ("auto" picks the partner per chart)
+  const cleanup = renderSmtSettings(m.body, smt.getConfig(), c => views.forEach(v => v.setSmtConfig(c)));
   m.setOnClose(() => cleanup?.());
 }
 

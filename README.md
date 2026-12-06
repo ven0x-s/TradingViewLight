@@ -56,6 +56,7 @@ Let op: IBKR staat maar één inlog met marktdata tegelijk toe. Ben je ook in de
 * Crypto live via Binance. Is Binance geblokkeerd, dan schakelt de backend automatisch naar Kraken en daarna Coinbase.
 * Aandelen zijn vertraagd (yfinance) en verversen elke minuut.
 * Killzones (sessie highs en lows: Asia, London, NY AM, NY Lunch, NY PM) met instellingen achter het tandwiel.
+* SMT divergence tussen gecorreleerde markten (NQ1! met ES1!, MNQ1! met MES1!, of zelf gekozen symbolen), zie hieronder.
 * Volume, SMA 20/50, EMA 200, Bollinger, RSI en MACD (eigen panes), watchlist, tijdzone keuze.
 * Teken en meettools in de linker balk (zie hieronder).
 * Zijpanelen: Info (quote of live ticker), Macro (FRED), Filings (SEC), Centrale banken (Fed, ECB, IMF).
@@ -97,3 +98,18 @@ frontend/src/indicators/    ta.ts en sessions/ (killzones)
 frontend/src/drawings/      teken en meettools (manager, renderer, toolbar)
 scripts/dev.py              start alles (make dev / dev.bat)
 ```
+
+## SMT divergence
+
+Knop **SMT** in de toolbar zet de indicator aan of uit, het tandwiel ernaast opent de instellingen.
+
+* Vergelijkt de chart met een gecorreleerd symbool. Standaard staat symbool 1 op `auto`: NQ1! met ES1!, ES1! met NQ1!, MNQ1! met MES1!, MES1! met MNQ1!, BTC/USDT met ETH/USDT, SPY met QQQ. Je kunt elk ander symbool invullen en een tweede symbool toevoegen.
+* **Bearish SMT** (rood): de ene markt maakt een hogere swing high, de andere niet. **Bullish SMT** (groen): de ene markt maakt een lagere swing low, de andere niet. Een lijn verbindt de twee pivots op de chart, met het label `SMT ES1!`.
+* **Bevestiging** (gestreepte lijn): het tegenovergestelde extreem tussen de twee pivots. Sluit een candle daar voorbij, dan krijgt het label een ✓.
+* **Invalidatie** (grijze stippellijn): het SMT extreem zelf. Gaat de prijs daar eerst voorbij, dan krijgt het label een ✗.
+* Instellingen: pivot lengte links en rechts (standaard 3 en 3), met hoeveel eerdere pivots vergeleken wordt (3), optioneel **2 candle SMT**, tijdtolerantie, kleuren, lijndikte, maximaal aantal SMT's op de chart en alerts.
+* Alerts (melding rechtsonder) bij een nieuwe SMT en bij bevestiging of invalidatie, alleen op live data.
+* De vergelijkingsdata komt uit dezelfde bron als de chart (NinjaTrader, IBKR of yfinance) en loopt live mee. Is er geen data voor het vergelijkingssymbool, dan staat in de legenda "SMT: no data voor ..." en wordt er niets getekend.
+
+Dit is een eigen implementatie op basis van de beschrijving van "ICT SMT [fadi]" op TradingView. De broncode daarvan is afgeschermd, dus de exacte regels kunnen op details verschillen.
+

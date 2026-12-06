@@ -18,16 +18,17 @@ import {
 import { fetchBars } from './api';
 import { attachDrawings } from './drawings';
 import { attachSessionLevels, type KillzoneConfig, type SessionLevelsHandle } from './indicators/sessions';
+import { attachSmt, type SmtConfig, type SmtHandle } from './indicators/smt';
 import { bollinger, ema, macd, rsi, sma } from './indicators/ta';
 import { esc } from './panels';
 import { isLight, type Theme } from './theme';
 import { isCrypto, isFuture, tfSec, tfSeconds, type Bar, type Timeframe } from './types';
 
-export type IndKey = 'vol' | 'sma20' | 'sma50' | 'ema200' | 'bb' | 'rsi' | 'macd' | 'kz';
+export type IndKey = 'vol' | 'sma20' | 'sma50' | 'ema200' | 'bb' | 'rsi' | 'macd' | 'kz' | 'smt';
 export const IND_LABELS: Record<IndKey, string> = {
-  vol: 'Volume', sma20: 'SMA 20', sma50: 'SMA 50', ema200: 'EMA 200', bb: 'BB 20', rsi: 'RSI', macd: 'MACD', kz: 'Killzones',
+  vol: 'Volume', sma20: 'SMA 20', sma50: 'SMA 50', ema200: 'EMA 200', bb: 'BB 20', rsi: 'RSI', macd: 'MACD', kz: 'Killzones', smt: 'SMT',
 };
-const IND_DEFAULT: Record<IndKey, boolean> = { vol: true, sma20: false, sma50: false, ema200: false, bb: false, rsi: false, macd: false, kz: true };
+const IND_DEFAULT: Record<IndKey, boolean> = { vol: true, sma20: false, sma50: false, ema200: false, bb: false, rsi: false, macd: false, kz: true, smt: true };
 
 export type WsState = '' | 'verbinden' | 'live' | 'fout' | 'gesloten';
 
@@ -67,6 +68,7 @@ export class ChartView {
   private rsiSeries: ISeriesApi<'Line'> | null = null;
   private macdSeries: { line: ISeriesApi<'Line'>; signal: ISeriesApi<'Line'>; hist: ISeriesApi<'Histogram'> } | null = null;
   private sessions: SessionLevelsHandle | null = null;
+  private smtH: SmtHandle | null = null;
   private drawings: ReturnType<typeof attachDrawings>;
   readonly drawbar: HTMLElement;
   private loadId = 0;
@@ -161,10 +163,14 @@ export class ChartView {
     if (k === 'rsi' || k === 'macd') this.syncPanes();
     this.computeIndicators();
     this.sessions?.setVisible(this.ind.kz);
+    this.smtH?.setVisible(this.ind.smt);
+    this.drawLegend();
   }
 
   get killzones() { return this.sessions; }
   setKillzoneConfig(c: KillzoneConfig) { this.sessions?.setConfig(c); }
+  get smt() { return this.smtH; }
+  setSmtConfig(c: SmtConfig) { this.smtH?.setConfig(c); this.drawLegend(); }
 
   refreshTime() {
     this.fmtCache.clear();
@@ -225,6 +231,7 @@ export class ChartView {
     this.stopLive();
     this.loadId++;
     this.sessions?.detach();
+    this.smtH?.detach();
     this.chart.remove();
     this.root.remove();
     this.drawbar.remove();
@@ -283,12 +290,20 @@ export class ChartView {
 
   private syncSessions() {
     const sec = tfSec(this.tf);
-    if (!this.bars.length) { this.sessions?.update([], sec); return; }
+    if (!this.bars.length) { this.sessions?.update([], sec); this.smtH?.update([], this.symbol, this.tf, sec); return; }
     if (!this.sessions) {
       this.sessions = attachSessionLevels(this.chart, this.candles, this.bars, sec, { onAlert: e => this.hooks.toast(`${this.symbol}: ${e.message}`) });
       this.adaptKillzoneText();
     } else this.sessions.update(this.bars, sec);
     this.sessions.setVisible(this.ind.kz);
+    if (!this.smtH) {
+      this.smtH = attachSmt(this.chart, this.candles, {
+        onAlert: e => this.hooks.toast(`${this.symbol}: ${e.message}`),
+        onStatus: () => this.drawLegend(),
+      });
+    }
+    this.smtH.setVisible(this.ind.smt);
+    this.smtH.update(this.bars, this.symbol, this.tf, sec);
   }
 
   // ------------------------------------------------------------------ time and legend
@@ -321,7 +336,8 @@ export class ChartView {
 
   private drawLegend(bar?: Bar) {
     const b = bar ?? this.bars[this.bars.length - 1];
-    const head = `<span class="lg-sym">${esc(this.symbol)}</span> <span class="lg-tf">${esc(this.tf)}</span> <span class="muted">${esc(this.exchange || (isCrypto(this.symbol) ? '' : 'yfinance'))}</span>`;
+    const smtStatus = this.ind.smt ? this.smtH?.status() ?? '' : '';
+    const head = `<span class="lg-sym">${esc(this.symbol)}</span> <span class="lg-tf">${esc(this.tf)}</span> <span class="muted">${esc(this.exchange || (isCrypto(this.symbol) ? '' : 'yfinance'))}</span>${smtStatus ? ` <span class="muted">${esc(smtStatus)}</span>` : ''}`;
     if (!b) { this.legendEl.innerHTML = head; return; }
     const dg = priceDigits(b.close);
     const f = (v: number) => v.toFixed(dg);

@@ -28,7 +28,7 @@ function dash(style: LineStyle, w: number, r: number): number[] {
 /** Schermcoördinaten (media pixels) van alle objecten, berekend in updateAllViews. */
 interface View {
   boxes: { x1: number; x2: number; y1: number; y2: number; bg: string; text: string | null; textColor: string }[];
-  lines: { x1: number; x2: number; y: number; color: string; style: LineStyle; width: number }[];
+  lines: { x1: number; x2: number; y: number; y2: number; color: string; style: LineStyle; width: number }[];
   labels: { x: number; y: number; text: string; style: 'down' | 'up' | 'left'; color: string; size: LabelSize }[];
   vlines: { x: number; color: string; style: LineStyle; width: number }[];
   dow: { x: number; text: string }[];
@@ -84,13 +84,15 @@ class KzRenderer implements IPrimitivePaneRenderer {
       // lijnen
       for (const l of this.v.lines) {
         const lw = Math.max(1, Math.round(l.width * hr));
-        const y = Math.round(l.y * vr) + (lw % 2 ? 0.5 : 0);
+        const half = lw % 2 ? 0.5 : 0;
+        const y = Math.round(l.y * vr) + half;
+        const y2 = Math.round(l.y2 * vr) + half;
         ctx.strokeStyle = l.color;
         ctx.lineWidth = lw;
         ctx.setLineDash(dash(l.style, l.width, hr));
         ctx.beginPath();
         ctx.moveTo(Math.round(l.x1 * hr), y);
-        ctx.lineTo(Math.max(Math.round(l.x2 * hr), Math.round(l.x1 * hr) + 1), y);
+        ctx.lineTo(Math.max(Math.round(l.x2 * hr), Math.round(l.x1 * hr) + 1), y2);
         ctx.stroke();
       }
       ctx.setLineDash([]);
@@ -202,9 +204,9 @@ export class KillzonePrimitive implements ISeriesPrimitive<Time> {
       v.boxes.push({ x1, x2, y1, y2, bg: b.bg, text: b.text, textColor: b.textColor });
     }
     for (const l of d.lines) {
-      const x1 = X(l.x1), x2 = X(l.x2), y = Y(l.y1);
-      if (x1 === null || x2 === null || y === null) continue;
-      v.lines.push({ x1, x2, y, color: l.color, style: l.style, width: l.width });
+      const x1 = X(l.x1), x2 = X(l.x2), y = Y(l.y1), y2 = Y(l.y2);
+      if (x1 === null || x2 === null || y === null || y2 === null) continue;
+      v.lines.push({ x1, x2, y, y2, color: l.color, style: l.style, width: l.width });
     }
     for (const lb of d.labels) {
       const x = X(lb.x), y = Y(lb.y);
