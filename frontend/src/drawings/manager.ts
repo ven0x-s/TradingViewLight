@@ -58,6 +58,8 @@ export class DrawingManager implements PaintHost {
   tool: ToolKind | null = null;
   magnet = localStorage.getItem(LS_MAGNET) === '1';
   hidden = false;
+  /** Bij meerdere charts naast elkaar: alleen de actieve chart reageert op sneltoetsen en toont zijn balken. */
+  active = true;
   risk: RiskSettings = { account: 50000, riskPct: 1, ...JSON.parse(localStorage.getItem(LS_RISK) ?? '{}') };
 
   private symbol = '';
@@ -106,6 +108,13 @@ export class DrawingManager implements PaintHost {
     this.pending = null;
     if (t) this.selectedId = null;
     this.refresh();
+  }
+
+  setActive(on: boolean) {
+    if (on === this.active) return;
+    this.active = on;
+    if (!on) { this.cancel(); this.tool = null; }
+    this.emit();
   }
 
   setMagnet(on: boolean) { this.magnet = on; localStorage.setItem(LS_MAGNET, on ? '1' : '0'); this.emit(); }
@@ -575,6 +584,7 @@ export class DrawingManager implements PaintHost {
   }
 
   private onKey(e: KeyboardEvent) {
+    if (!this.active) return;
     const tgt = e.target as HTMLElement;
     if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'SELECT' || tgt.tagName === 'TEXTAREA')) return;
     const k = e.key.toLowerCase();

@@ -43,6 +43,109 @@ const ZONE_PRESETS: { text: string; color: string }[] = [
   { text: 'OB', color: '#9c27b0' },
 ];
 
+// ---------------------------------------------------------------- favorieten
+const LS_FAVS = 'lwtv.favs';
+const LS_FAVS_POS = 'lwtv.favs.pos';
+const LS_FAVS_SHOW = 'lwtv.favs.show';
+type FavKey = Exclude<ToolKind, never>;
+const DEFAULT_FAVS: FavKey[] = ['trend', 'hline', 'rect', 'long', 'short', 'measure'];
+
+/** Gedeelde favorieten lijst, zodat tekenbalk en zwevende balk gelijk lopen. */
+export const favorites = {
+  list: ((): FavKey[] => {
+    try {
+      const j = JSON.parse(localStorage.getItem(LS_FAVS) ?? 'null');
+      return Array.isArray(j) ? j.filter((k: string) => TOOLS.some(t => t.k === k)) : [...DEFAULT_FAVS];
+    } catch { return [...DEFAULT_FAVS]; }
+  })(),
+  show: localStorage.getItem(LS_FAVS_SHOW) !== '0',
+  listeners: [] as (() => void)[],
+  has(k: FavKey) { return this.list.includes(k); },
+  toggle(k: FavKey) {
+    if (this.has(k)) this.list = this.list.filter(x => x !== k);
+    else this.list = TOOLS.filter(t => t.k && (t.k === k || this.list.includes(t.k))).map(t => t.k!) as FavKey[];
+    localStorage.setItem(LS_FAVS, JSON.stringify(this.list));
+    this.emit();
+  },
+  setShow(on: boolean) { this.show = on; localStorage.setItem(LS_FAVS_SHOW, on ? '1' : '0'); this.emit(); },
+  emit() { for (const f of this.listeners) f(); },
+};
+
+const STAR = '<svg viewBox="0 0 24 24" width="11" height="11"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z" fill="currentColor"/></svg>';
+
+/**
+ * Zwevende favorieten balk (zoals TradingView): de meest gebruikte tools, versleepbaar over de chart.
+ * Pin tools met de ster in de linker tekenbalk (of rechtsklik op een tool).
+ */
+export function mountFavoritesBar(host: HTMLElement, mgr: DrawingManager) {
+  const el = document.createElement('div');
+  el.id = 'draw-favs';
+  host.append(el);
+  let pos: { x: number; y: number } = { x: 60, y: 60, ...JSON.parse(localStorage.getItem(LS_FAVS_POS) ?? '{}') };
+
+  const place = () => {
+    const hw = host.clientWidth, hh = host.clientHeight;
+    const w = el.offsetWidth, h = el.offsetHeight;
+    pos.x = Math.max(0, Math.min(pos.x, Math.max(0, hw - w)));
+    pos.y = Math.max(0, Math.min(pos.y, Math.max(0, hh - h)));
+    el.style.left = `${pos.x}px`;
+    el.style.top = `${pos.y}px`;
+  };
+
+  const render = () => {
+    el.hidden = !mgr.active || !favorites.show || favorites.list.length === 0;
+    el.innerHTML = '';
+    const grip = document.createElement('div');
+    grip.className = 'fav-grip';
+    grip.title = 'Sleep om de balk te verplaatsen';
+    grip.innerHTML = '<span></span><span></span><span></span>';
+    el.append(grip);
+    for (const k of favorites.list) {
+      const t = TOOLS.find(x => x.k === k);
+      if (!t) continue;
+      const b = document.createElement('button');
+      b.innerHTML = t.icon;
+      b.title = t.title;
+      if (mgr.tool === k) b.classList.add('active');
+      b.onclick = () => mgr.setTool(mgr.tool === k ? null : k);
+      b.oncontextmenu = e => { e.preventDefault(); favorites.toggle(k); };
+      el.append(b);
+    }
+    const x = document.createElement('button');
+    x.className = 'fav-close';
+    x.innerHTML = '×';
+    x.title = 'Favorieten balk verbergen (terughalen met de ster onderaan de tekenbalk)';
+    x.onclick = () => favorites.setShow(false);
+    el.append(x);
+    grip.addEventListener('pointerdown', startDrag);
+    if (!el.hidden) requestAnimationFrame(place);
+  };
+
+  function startDrag(e: PointerEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    const sx = e.clientX, sy = e.clientY, ox = pos.x, oy = pos.y;
+    el.classList.add('dragging');
+    const move = (ev: PointerEvent) => { pos = { x: ox + ev.clientX - sx, y: oy + ev.clientY - sy }; place(); };
+    const up = () => {
+      el.classList.remove('dragging');
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      localStorage.setItem(LS_FAVS_POS, JSON.stringify(pos));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+  // de balk zelf mag geen tekenactie of pan op de chart starten
+  el.addEventListener('pointerdown', e => e.stopPropagation());
+  el.addEventListener('mousedown', e => e.stopPropagation());
+  new ResizeObserver(() => { if (!el.hidden) place(); }).observe(host);
+
+  mgr.onChange(render);
+  favorites.listeners.push(render);
+  render();
+}
+
 export function mountDrawingToolbar(bar: HTMLElement, mgr: DrawingManager, toast: (m: string) => void) {
   let clearArmed = 0;
   const render = () => {
@@ -56,7 +159,19 @@ export function mountDrawingToolbar(bar: HTMLElement, mgr: DrawingManager, toast
       bar.append(b);
       return b;
     };
-    for (const t of TOOLS) mk(t.icon, t.title, mgr.tool === t.k, () => mgr.setTool(mgr.tool === t.k ? null : t.k));
+    for (const t of TOOLS) {
+      const b = mk(t.icon, t.title, mgr.tool === t.k, () => mgr.setTool(mgr.tool === t.k ? null : t.k));
+      const k = t.k;
+      if (!k) continue;
+      b.classList.add('has-star');
+      const star = document.createElement('span');
+      star.className = 'fav-star' + (favorites.has(k) ? ' on' : '');
+      star.innerHTML = STAR;
+      star.title = favorites.has(k) ? 'Uit favorieten halen' : 'Aan favorieten toevoegen (zwevende balk)';
+      star.onclick = e => { e.stopPropagation(); favorites.toggle(k); if (favorites.has(k)) favorites.setShow(true); };
+      b.append(star);
+      b.oncontextmenu = e => { e.preventDefault(); favorites.toggle(k); if (favorites.has(k)) favorites.setShow(true); };
+    }
     bar.append(Object.assign(document.createElement('div'), { className: 'db-sep' }));
     mk(ICONS.magnet, 'Magneet: snap naar open/high/low/close van de bar', mgr.magnet, () => mgr.setMagnet(!mgr.magnet));
     mk(mgr.hidden ? ICONS.eyeOff : ICONS.eye, mgr.hidden ? 'Tekeningen tonen' : 'Tekeningen verbergen', mgr.hidden, () => mgr.setHidden(!mgr.hidden));
@@ -67,8 +182,10 @@ export function mountDrawingToolbar(bar: HTMLElement, mgr: DrawingManager, toast
       else { clearArmed = Date.now(); toast('Klik nogmaals op de prullenbak om alle tekeningen van dit symbool te wissen.'); }
     });
     del.classList.add('danger');
+    mk(STAR.replace(/11/g, '16'), favorites.show ? 'Favorieten balk verbergen' : 'Favorieten balk tonen', favorites.show && favorites.list.length > 0, () => favorites.setShow(!favorites.show));
   };
   mgr.onChange(render);
+  favorites.listeners.push(render);
   render();
 }
 
@@ -81,7 +198,7 @@ export function mountPropsBar(host: HTMLElement, mgr: DrawingManager) {
 
   const render = () => {
     const s = mgr.selected;
-    if (!s) { el.hidden = true; shownId = null; return; }
+    if (!s || !mgr.active) { el.hidden = true; shownId = null; return; }
     if (shownId === s.id && document.activeElement instanceof HTMLInputElement && el.contains(document.activeElement)) return; // niet hertekenen tijdens typen
     shownId = s.id;
     el.hidden = false;

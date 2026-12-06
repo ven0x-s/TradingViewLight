@@ -83,3 +83,19 @@ select, input { background: var(--panel); color: var(--text); border: 1px solid 
 #draw-props .dp-sep { width: 1px; height: 18px; background: var(--border); margin: 0 3px; }
 #draw-props .dp-num { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); }
 #draw-props .dp-num input { width: 86px; padding: 3px 5px; }
+#drawbar button { position: relative; }
+#drawbar .fav-star { position: absolute; right: 0; top: 1px; display: none; color: #787b86; line-height: 0; padding: 1px; }
+#drawbar button:hover .fav-star { display: block; }
+#drawbar .fav-star.on { display: block; color: #ffb400; }
+#drawbar .fav-star:hover { color: #ffb400; }
+#draw-favs { position: absolute; z-index: 7; display: flex; align-items: center; gap: 1px; padding: 3px 4px 3px 2px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px #0007; user-select: none; }
+#draw-favs[hidden] { display: none; }
+#draw-favs.dragging { opacity: .85; }
+#draw-favs button { width: 32px; height: 30px; padding: 0; display: flex; align-items: center; justify-content: center; color: #b2b5be; }
+#draw-favs button:hover { color: #fff; }
+#draw-favs button.active { color: #2962ff; background: #2962ff22; }
+#draw-favs button svg { width: 20px; height: 20px; }
+#draw-favs .fav-close { width: 18px; color: var(--muted); font-size: 15px; }
+#draw-favs .fav-grip { width: 10px; height: 26px; cursor: grab; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 3px; }
+#draw-favs .fav-grip span { width: 3px; height: 3px; border-radius: 50%; background: #5d606b; }
+#draw-favs.dragging .fav-grip { cursor: grabbing; }
