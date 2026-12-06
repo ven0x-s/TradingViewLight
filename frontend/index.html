@@ -17,6 +17,9 @@
         <div class="sep"></div>
         <div class="group">
           <button id="tool-fit" title="Hele dataset tonen">Fit</button>
+          <button id="tool-layout" title="Twee charts naast elkaar">◫ 2 charts</button>
+          <button id="tool-colors" title="Kleuren aanpassen">Kleuren</button>
+          <button id="tool-settings" title="Instellingen databronnen (IBKR, FRED)">Instellingen</button>
         </div>
         <div class="spacer"></div>
         <select id="tz" title="Tijdzone van de tijdas"></select>
@@ -27,11 +30,7 @@
           <ul id="wl-items"></ul>
         </aside>
         <aside id="drawbar" title=""></aside>
-        <section id="chart-wrap">
-          <div id="legend"></div>
-          <div id="chart"></div>
-          <div id="nodata" hidden></div>
-        </section>
+        <div id="charts"></div>
         <aside id="side">
           <nav id="tabs">
             <button data-tab="info" class="active">Info</button>

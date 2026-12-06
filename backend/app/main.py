@@ -3,18 +3,19 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
 
-from . import crypto, futures, ibkr, openbb_data  # noqa: E402
+from . import crypto, futures, ibkr, openbb_data, settings  # noqa: E402
 from .openbb_data import NoData  # noqa: E402
 from .timeframes import TIMEFRAMES  # noqa: E402
 
@@ -67,6 +68,53 @@ def health():
         "crypto_exchange": crypto._chosen,
         "timeframes": list(TIMEFRAMES),
     }
+
+
+def _local_json(req: Request) -> str | None:
+    """Writes are only accepted as JSON from a page on this PC, so a random website
+    cannot change your settings through the browser."""
+    if not req.headers.get("content-type", "").startswith("application/json"):
+        return "JSON verwacht"
+    origin = req.headers.get("origin")
+    if origin and not re.match(r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$", origin):
+        return "alleen vanaf deze pc"
+    return None
+
+
+@app.get("/api/settings")
+def get_settings():
+    return {**settings.current(), "ibkr_status": ibkr.status()}
+
+
+@app.post("/api/settings")
+async def post_settings(req: Request):
+    if err := _local_json(req):
+        return JSONResponse({"error": err}, status_code=403)
+    try:
+        body = await req.json()
+        if not isinstance(body, dict):
+            raise ValueError("ongeldige invoer")
+        cur = settings.update(body)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    if any(k.startswith("ibkr_") for k in body):
+        await ibkr.reset()
+        futures._front.clear()
+    if body.get("fred_api_key") or body.get("clear_fred_api_key"):
+        openbb_data.set_fred_key(os.getenv("FRED_API_KEY") or "")
+    return {**cur, "ibkr_status": ibkr.status()}
+
+
+@app.post("/api/ibkr/test")
+async def ibkr_test(req: Request):
+    if err := _local_json(req):
+        return JSONResponse({"error": err}, status_code=403)
+    await ibkr.reset()
+    try:
+        ib = await ibkr.get_ib()
+        return {"ok": ib.isConnected(), "status": ibkr.status()}
+    except ConnectionError as e:
+        return {"ok": False, "status": ibkr.status(), "detail": str(e)}
 
 
 @app.get("/api/bars")

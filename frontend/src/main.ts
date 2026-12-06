@@ -1,221 +1,21 @@
 import './style.css';
-import {
-  CandlestickSeries,
-  ColorType,
-  CrosshairMode,
-  HistogramSeries,
-  LineSeries,
-  LineStyle,
-  TickMarkType,
-  createChart,
-  type IChartApi,
-  type ISeriesApi,
-  type MouseEventParams,
-  type Time,
-  type UTCTimestamp,
-} from 'lightweight-charts';
-import { fetchBars } from './api';
-import { attachDrawings } from './drawings';
-import { attachSessionLevels, renderKillzoneSettings, type SessionLevelsHandle } from './indicators/sessions';
-import { bollinger, ema, macd, rsi, sma } from './indicators/ta';
+import { getJson } from './api';
+import { ChartView, IND_LABELS, type IndKey } from './chartView';
+import { renderKillzoneSettings } from './indicators/sessions';
 import { esc, initTabs, initWatchlist, loadHealth, refreshTab, showTicker } from './panels';
-import { TF_SECONDS, TIMEFRAMES, isCrypto, isFuture, type Bar, type Timeframe } from './types';
+import { loadTheme, renderThemeEditor, saveTheme, type Theme } from './theme';
+import { TIMEFRAMES, isCrypto, isFuture } from './types';
 
-// ---------------------------------------------------------------- state
+// ---------------------------------------------------------------- global state
 const LS = (k: string) => `lwtv.${k}`;
-const state = {
-  symbol: localStorage.getItem(LS('symbol')) ?? 'NQ1!',
-  tf: (localStorage.getItem(LS('tf')) as Timeframe) ?? '15m',
-  tz: localStorage.getItem(LS('tz')) ?? 'Europe/Amsterdam',
-  bars: [] as Bar[],
-  source: '',
-  delayed: false,
-  exchange: '',
-  wsState: '' as '' | 'verbinden' | 'live' | 'fout' | 'gesloten',
-  loadId: 0,
-};
-if (!TIMEFRAMES.includes(state.tf)) state.tf = '15m';
+let tz = localStorage.getItem(LS('tz')) ?? 'Europe/Amsterdam';
+let theme: Theme = loadTheme();
+let layout = Number(localStorage.getItem(LS('layout')) ?? '1') === 2 ? 2 : 1;
+const views: ChartView[] = [];
+let active: ChartView;
 
-type IndKey = 'vol' | 'sma20' | 'sma50' | 'ema200' | 'bb' | 'rsi' | 'macd' | 'kz';
-const IND_LABELS: Record<IndKey, string> = {
-  vol: 'Volume', sma20: 'SMA 20', sma50: 'SMA 50', ema200: 'EMA 200', bb: 'BB 20', rsi: 'RSI', macd: 'MACD', kz: 'Killzones',
-};
-const indOn: Record<IndKey, boolean> = {
-  vol: true, sma20: false, sma50: false, ema200: false, bb: false, rsi: false, macd: false, kz: true,
-  ...JSON.parse(localStorage.getItem(LS('ind')) ?? '{}'),
-};
-
-// ---------------------------------------------------------------- chart
-const C = {
-  bg: '#131722', grid: '#1e222d', text: '#b2b5be', border: '#2a2e39', up: '#089981', down: '#f23645',
-};
-
-const chartEl = document.getElementById('chart')!;
-const chart: IChartApi = createChart(chartEl, {
-  autoSize: true,
-  layout: {
-    background: { type: ColorType.Solid, color: C.bg },
-    textColor: C.text,
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif',
-    panes: { separatorColor: C.border, separatorHoverColor: '#2962ff55', enableResize: true },
-  },
-  grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
-  crosshair: { mode: CrosshairMode.Normal },
-  rightPriceScale: { borderColor: C.border },
-  timeScale: { borderColor: C.border, rightOffset: 8, timeVisible: true, secondsVisible: false },
-  localization: { locale: 'nl-NL', timeFormatter: (t: Time) => fmtTime(t as UTCTimestamp, 'full') },
-});
-
-const candles: ISeriesApi<'Candlestick'> = chart.addSeries(CandlestickSeries, {
-  upColor: C.up, downColor: C.down, borderVisible: false, wickUpColor: C.up, wickDownColor: C.down,
-});
-const volume = chart.addSeries(HistogramSeries, {
-  priceFormat: { type: 'volume' }, priceScaleId: 'vol', lastValueVisible: false, priceLineVisible: false,
-});
-chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-
-const line = (color: string, pane = 0, width: 1 | 2 = 1) =>
-  chart.addSeries(LineSeries, { color, lineWidth: width, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }, pane);
-
-const overlays = {
-  sma20: line('#2962ff'),
-  sma50: line('#ff9800'),
-  ema200: line('#e040fb'),
-  bbMid: line('#787b86'),
-  bbUp: line('#2196f3'),
-  bbLow: line('#2196f3'),
-};
-
-// indicator panes (pane index 1, 2 ...) are created on demand and removed when switched off
-let rsiSeries: ISeriesApi<'Line'> | null = null;
-let macdSeries: { line: ISeriesApi<'Line'>; signal: ISeriesApi<'Line'>; hist: ISeriesApi<'Histogram'> } | null = null;
-
-function syncPanes() {
-  // remove all indicator panes, then add the active ones in a fixed order
-  if (rsiSeries) { chart.removeSeries(rsiSeries); rsiSeries = null; }
-  if (macdSeries) { chart.removeSeries(macdSeries.line); chart.removeSeries(macdSeries.signal); chart.removeSeries(macdSeries.hist); macdSeries = null; }
-  while (chart.panes().length > 1) chart.removePane(chart.panes().length - 1);
-  let pane = 1;
-  if (indOn.rsi) {
-    rsiSeries = chart.addSeries(LineSeries, { color: '#7e57c2', lineWidth: 1, priceLineVisible: false }, pane);
-    rsiSeries.createPriceLine({ price: 70, color: '#787b86', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: '' });
-    rsiSeries.createPriceLine({ price: 30, color: '#787b86', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: '' });
-    pane++;
-  }
-  if (indOn.macd) {
-    macdSeries = {
-      hist: chart.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, pane),
-      line: chart.addSeries(LineSeries, { color: '#2962ff', lineWidth: 1, priceLineVisible: false }, pane),
-      signal: chart.addSeries(LineSeries, { color: '#ff6d00', lineWidth: 1, priceLineVisible: false }, pane),
-    };
-    pane++;
-  }
-  const panes = chart.panes();
-  panes[0].setStretchFactor(3);
-  for (let i = 1; i < panes.length; i++) panes[i].setStretchFactor(1);
-}
-
-function computeIndicators() {
-  const b = state.bars;
-  volume.setData(indOn.vol ? b.map(x => ({ time: x.time, value: x.volume ?? 0, color: x.close >= x.open ? C.up + '80' : C.down + '80' })) : []);
-  overlays.sma20.setData(indOn.sma20 ? sma(b, 20) : []);
-  overlays.sma50.setData(indOn.sma50 ? sma(b, 50) : []);
-  overlays.ema200.setData(indOn.ema200 ? ema(b, 200) : []);
-  const bb = indOn.bb ? bollinger(b) : { mid: [], up: [], low: [] };
-  overlays.bbMid.setData(bb.mid);
-  overlays.bbUp.setData(bb.up);
-  overlays.bbLow.setData(bb.low);
-  rsiSeries?.setData(rsi(b));
-  if (macdSeries) {
-    const m = macd(b);
-    macdSeries.line.setData(m.macd);
-    macdSeries.signal.setData(m.signal);
-    macdSeries.hist.setData(m.hist.map(p => ({ ...p, color: p.value >= 0 ? C.up + 'aa' : C.down + 'aa' })));
-  }
-}
-
-// ---------------------------------------------------------------- session levels (killzones)
-let sessions: SessionLevelsHandle | null = null;
-function syncSessions() {
-  const sec = TF_SECONDS[state.tf];
-  if (!state.bars.length) { sessions?.update([], sec); return; }
-  if (!sessions) {
-    sessions = attachSessionLevels(chart, candles, state.bars, sec, { onAlert: e => toast(e.message) });
-  } else {
-    sessions.update(state.bars, sec);
-  }
-  sessions.setVisible(indOn.kz);
-}
-
-// ---------------------------------------------------------------- time formatting
-const fmtCache = new Map<string, Intl.DateTimeFormat>();
-function dtf(opts: Intl.DateTimeFormatOptions) {
-  const k = state.tz + JSON.stringify(opts);
-  let f = fmtCache.get(k);
-  if (!f) { f = new Intl.DateTimeFormat('nl-NL', { ...opts, timeZone: dailyOrMore() ? 'UTC' : state.tz }); fmtCache.set(k, f); }
-  return f;
-}
-const dailyOrMore = () => TF_SECONDS[state.tf] >= 86400;
-
-function fmtTime(t: UTCTimestamp, kind: 'full' | TickMarkType): string {
-  const d = new Date(t * 1000);
-  if (kind === 'full') {
-    return dailyOrMore()
-      ? dtf({ weekday: 'short', day: '2-digit', month: 'short', year: '2-digit' }).format(d)
-      : dtf({ weekday: 'short', day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit', second: state.tf === '30s' ? '2-digit' : undefined }).format(d);
-  }
-  switch (kind) {
-    case TickMarkType.Year: return dtf({ year: 'numeric' }).format(d);
-    case TickMarkType.Month: return dtf({ month: 'short' }).format(d);
-    case TickMarkType.DayOfMonth: return dtf({ day: 'numeric' }).format(d);
-    case TickMarkType.Time: return dtf({ hour: '2-digit', minute: '2-digit' }).format(d);
-    case TickMarkType.TimeWithSeconds: return dtf({ hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(d);
-  }
-  return '';
-}
-chart.applyOptions({ timeScale: { tickMarkFormatter: (t: Time, type: TickMarkType) => fmtTime(t as UTCTimestamp, type) } });
-
-// ---------------------------------------------------------------- legend
-const legend = document.getElementById('legend')!;
-function priceDigits(p: number) { return p >= 1000 ? 2 : p >= 10 ? 2 : p >= 1 ? 4 : p >= 0.01 ? 6 : 8; }
-function drawLegend(bar?: Bar) {
-  const b = bar ?? state.bars[state.bars.length - 1];
-  const head = `<span class="lg-sym">${esc(state.symbol)}</span> <span class="lg-tf">${esc(state.tf)}</span> <span class="muted">${esc(state.exchange || (isCrypto(state.symbol) ? '' : 'yfinance'))}</span>`;
-  if (!b) { legend.innerHTML = head; return; }
-  const dg = priceDigits(b.close);
-  const f = (v: number) => v.toFixed(dg);
-  const ch = b.close - b.open;
-  const cls = ch >= 0 ? 'up' : 'down';
-  legend.innerHTML = `${head}
-    <span>O<b class="${cls}">${f(b.open)}</b></span><span>H<b class="${cls}">${f(b.high)}</b></span>
-    <span>L<b class="${cls}">${f(b.low)}</b></span><span>C<b class="${cls}">${f(b.close)}</b></span>
-    <b class="${cls}">${ch >= 0 ? '+' : ''}${f(ch)} (${((ch / b.open) * 100).toFixed(2)}%)</b>`;
-}
-chart.subscribeCrosshairMove((p: MouseEventParams) => {
-  const d = p.seriesData.get(candles) as Bar | undefined;
-  if (d && 'open' in d) {
-    const full = state.bars.find(x => x.time === d.time);
-    drawLegend(full ?? d);
-  } else drawLegend();
-});
-
-// ---------------------------------------------------------------- status / overlays
-const statusEl = document.getElementById('status')!;
-function drawStatus() {
-  const parts = [
-    `<span>Bron: ${esc(state.source || 'no data')}</span>`,
-    state.delayed ? '<span class="warn">vertraagd</span>' : '',
-    isCrypto(state.symbol) || isFuture(state.symbol) ? `<span>Live: <b class="ws-${esc(state.wsState)}">${esc(state.wsState || 'uit')}</b></span>` : '',
-    `<span>${state.bars.length} bars</span>`,
-    `<span class="muted">Tijdas: ${esc(dailyOrMore() ? 'UTC (dagbars)' : state.tz)}</span>`,
-  ];
-  statusEl.innerHTML = parts.filter(Boolean).join('<span class="dot">·</span>');
-}
-const nodataEl = document.getElementById('nodata')!;
-function showNoData(detail: string | null) {
-  nodataEl.hidden = detail === null;
-  if (detail !== null) nodataEl.innerHTML = `<div class="nd-title">no data</div><div class="muted">${esc(detail)}</div>`;
-}
+const chartsEl = document.getElementById('charts')!;
+const drawbarHost = document.getElementById('drawbar')!;
 
 function toast(msg: string) {
   const t = document.createElement('div');
@@ -226,178 +26,78 @@ function toast(msg: string) {
   setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, 6000);
 }
 
-// ---------------------------------------------------------------- data loading
-let ws: WebSocket | null = null;
-let pollTimer: number | null = null;
-let throttle: number | null = null;
-
-function stopLive() {
-  if (ws) { ws.onclose = null; ws.close(); ws = null; }
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-  state.wsState = '';
+function applyThemeCss() {
+  document.documentElement.style.setProperty('--bg', theme.bg);
+  document.documentElement.style.setProperty('--up', theme.up === theme.bg ? '#089981' : theme.up);
+  document.documentElement.style.setProperty('--down', theme.down);
 }
 
-function applyPriceFormat() {
-  const last = state.bars[state.bars.length - 1];
-  if (!last) return;
-  if (isFuture(state.symbol)) {
-    // NQ, ES, MNQ, MES tick size is 0.25
-    candles.applyOptions({ priceFormat: { type: 'price', precision: 2, minMove: 0.25 } });
-    return;
-  }
-  const dg = priceDigits(last.close);
-  candles.applyOptions({ priceFormat: { type: 'price', precision: dg, minMove: 1 / 10 ** dg } });
-}
+// ---------------------------------------------------------------- views
+const hooks = {
+  toast,
+  activate: (v: ChartView) => setActive(v),
+  changed: (v: ChartView) => { if (v === active) { drawToolbar(); drawStatus(); } },
+  ticker: (v: ChartView, t: Record<string, number | null>) => { if (v === active) showTicker(t, v.exchange); },
+  tz: () => tz,
+  theme: () => theme,
+};
 
-async function load() {
-  const id = ++state.loadId;
-  stopLive();
-  localStorage.setItem(LS('symbol'), state.symbol);
-  localStorage.setItem(LS('tf'), state.tf);
-  symbolInput.value = state.symbol;
-  drawings.setSymbol(state.symbol);
-  drawTfButtons();
+function setActive(v: ChartView) {
+  if (active === v) return;
+  active = v;
+  for (const x of views) x.setActive(x === v);
+  drawToolbar();
+  drawStatus();
   drawWatchlist();
-  fmtCache.clear();
-  state.source = 'laden...';
-  state.exchange = '';
-  drawStatus();
   refreshTab();
+}
 
-  const r = await fetchBars(state.symbol, state.tf);
-  if (id !== state.loadId) return;
-  if (!r.ok) {
-    state.bars = [];
-    state.source = '';
-    candles.setData([]);
-    drawings.setData([], TF_SECONDS[state.tf]);
-    computeIndicators();
-    syncSessions();
-    showNoData(r.detail);
-    drawLegend();
-    drawStatus();
-    return;
+function buildLayout() {
+  while (views.length > layout) views.pop()!.destroy();
+  while (views.length < layout) {
+    const v = new ChartView(views.length, chartsEl, drawbarHost, hooks);
+    views.push(v);
+    void v.load();
   }
-  showNoData(null);
-  state.bars = r.data.bars;
-  state.source = r.data.source;
-  state.delayed = r.data.delayed;
-  state.exchange = r.data.exchange ?? '';
-  applyPriceFormat();
-  candles.setData(state.bars);
-  drawings.setData(state.bars, TF_SECONDS[state.tf]);
-  computeIndicators();
-  syncSessions();
-  chart.timeScale().fitContent();
-  const n = state.bars.length;
-  if (n > 300) chart.timeScale().setVisibleLogicalRange({ from: n - 300, to: n + 8 });
-  drawLegend();
-  drawStatus();
-  startLive(id);
+  chartsEl.classList.toggle('split', layout === 2);
+  const keep = active && views.includes(active) ? active : views[0];
+  active = undefined as unknown as ChartView;
+  setActive(keep);
+  localStorage.setItem(LS('layout'), String(layout));
 }
 
-function scheduleRecompute() {
-  if (throttle) return;
-  throttle = window.setTimeout(() => {
-    throttle = null;
-    computeIndicators();
-    syncSessions();
-  }, 1000);
-}
-
-function mergeBar(b: Bar, merge = false) {
-  const last = state.bars[state.bars.length - 1];
-  if (last && b.time < last.time) return;
-  if (merge && last && b.time === last.time) {
-    // 1W/1M futures: the live bar only covers today, so extend the bar we already have
-    b = { ...last, high: Math.max(last.high, b.high), low: Math.min(last.low, b.low), close: b.close };
-  }
-  if (last && b.time === last.time) state.bars[state.bars.length - 1] = b;
-  else state.bars.push(b);
-  candles.update(b);
-  if (!last || b.time !== last.time) drawings.setData(state.bars, TF_SECONDS[state.tf]);
-  if (indOn.vol) volume.update({ time: b.time, value: b.volume ?? 0, color: b.close >= b.open ? C.up + '80' : C.down + '80' });
-  drawLegend();
-  scheduleRecompute();
-}
-
-function startPolling(id: number) {
-  if (TF_SECONDS[state.tf] >= 86400) return;
-  // yfinance is delayed and has no stream: refresh once a minute
-  pollTimer = window.setInterval(async () => {
-    const r = await fetchBars(state.symbol, state.tf);
-    if (id !== state.loadId || !r.ok) return;
-    const last = state.bars[state.bars.length - 1];
-    for (const b of r.data.bars) if (!last || b.time >= last.time) mergeBar(b);
-  }, 60_000);
-}
-
-function startLive(id: number) {
-  if (isFuture(state.symbol) && state.delayed) { startPolling(id); return; }
-  if (isCrypto(state.symbol) || isFuture(state.symbol)) {
-    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    state.wsState = 'verbinden';
-    drawStatus();
-    const sock = new WebSocket(`${proto}://${location.host}/ws/live?symbol=${encodeURIComponent(state.symbol)}&tf=${encodeURIComponent(state.tf)}`);
-    ws = sock;
-    sock.onmessage = ev => {
-      if (id !== state.loadId) return;
-      const m = JSON.parse(ev.data);
-      if (m.type === 'bar') { if (state.wsState !== 'live') { state.wsState = 'live'; drawStatus(); } mergeBar(m.bar, !!m.merge); }
-      else if (m.type === 'ticker') showTicker(m, state.exchange);
-      else if (m.type === 'info') { state.exchange = m.exchange; drawStatus(); }
-      else if (m.type === 'error') { console.error('[lwtv] live', m.message); state.wsState = 'fout'; drawStatus(); }
-    };
-    sock.onclose = () => {
-      if (id !== state.loadId) return;
-      state.wsState = 'gesloten';
-      drawStatus();
-      setTimeout(() => { if (id === state.loadId) startLive(id); }, 5000);
-    };
-  } else {
-    startPolling(id);
-  }
-}
-
-// ---------------------------------------------------------------- toolbar
+// ---------------------------------------------------------------- toolbar (acts on the active chart)
 const symbolInput = document.getElementById('symbol') as HTMLInputElement;
 symbolInput.addEventListener('keydown', e => {
   if (e.key === 'Enter') {
     const v = symbolInput.value.trim().toUpperCase();
-    if (v) { state.symbol = v; load(); }
+    if (v) { active.setSymbol(v); drawWatchlist(); }
     symbolInput.blur();
-  } else if (e.key === 'Escape') { symbolInput.value = state.symbol; symbolInput.blur(); }
+  } else if (e.key === 'Escape') { symbolInput.value = active.symbol; symbolInput.blur(); }
 });
 symbolInput.addEventListener('focus', () => symbolInput.select());
 
 const tfBox = document.getElementById('timeframes')!;
-function drawTfButtons() {
+const indBox = document.getElementById('indicators')!;
+
+function drawToolbar() {
+  if (!active) return;
+  if (document.activeElement !== symbolInput) symbolInput.value = active.symbol;
   tfBox.innerHTML = '';
   for (const tf of TIMEFRAMES) {
     const b = document.createElement('button');
     b.textContent = tf;
-    if (tf === state.tf) b.classList.add('active');
-    if (tf === '30s' && !isCrypto(state.symbol)) b.title = isFuture(state.symbol) ? '30s werkt als TWS of IB Gateway draait' : '30s bestaat niet voor aandelen (yfinance heeft geen data onder 1 minuut)';
-    b.onclick = () => { state.tf = tf; load(); };
+    if (tf === active.tf) b.classList.add('active');
+    if (tf === '30s' && !isCrypto(active.symbol)) b.title = isFuture(active.symbol) ? '30s werkt als TWS of IB Gateway draait' : '30s bestaat niet voor aandelen (yfinance heeft geen data onder 1 minuut)';
+    b.onclick = () => active.setTf(tf);
     tfBox.append(b);
   }
-}
-
-const indBox = document.getElementById('indicators')!;
-function drawIndButtons() {
   indBox.innerHTML = '';
   for (const k of Object.keys(IND_LABELS) as IndKey[]) {
     const b = document.createElement('button');
     b.textContent = IND_LABELS[k];
-    if (indOn[k]) b.classList.add('active');
-    b.onclick = () => {
-      indOn[k] = !indOn[k];
-      localStorage.setItem(LS('ind'), JSON.stringify(indOn));
-      if (k === 'rsi' || k === 'macd') syncPanes();
-      computeIndicators();
-      sessions?.setVisible(indOn.kz);
-      drawIndButtons();
-    };
+    if (active.ind[k]) b.classList.add('active');
+    b.onclick = () => { active.toggleInd(k); drawToolbar(); };
     indBox.append(b);
     if (k === 'kz') {
       const s = document.createElement('button');
@@ -407,54 +107,170 @@ function drawIndButtons() {
       indBox.append(s);
     }
   }
+  const lb = document.getElementById('tool-layout')!;
+  lb.classList.toggle('active', layout === 2);
+  lb.title = layout === 2 ? 'Terug naar één chart' : 'Twee charts naast elkaar';
 }
 
-function openKzSettings() {
-  if (!sessions) { toast('Laad eerst data, dan kun je de killzones instellen.'); return; }
-  const handle = sessions;
+document.getElementById('tool-fit')!.onclick = () => active.fit();
+document.getElementById('tool-layout')!.onclick = () => { layout = layout === 2 ? 1 : 2; buildLayout(); };
+document.getElementById('tool-colors')!.onclick = openColors;
+document.getElementById('tool-settings')!.onclick = openSettings;
+
+// ---------------------------------------------------------------- status bar
+const statusEl = document.getElementById('status')!;
+function drawStatus() {
+  const v = active;
+  if (!v) return;
+  const parts = [
+    layout === 2 ? `<span>Chart ${v.index + 1}</span>` : '',
+    `<span>Bron: ${esc(v.source || 'no data')}</span>`,
+    v.delayed ? '<span class="warn">vertraagd</span>' : '',
+    isCrypto(v.symbol) || isFuture(v.symbol) ? `<span>Live: <b class="ws-${esc(v.wsState)}">${esc(v.wsState || 'uit')}</b></span>` : '',
+    `<span>${v.bars.length} bars</span>`,
+    `<span class="muted">Tijdas: ${esc(v.dailyOrMore ? 'UTC (dagbars)' : tz)}</span>`,
+  ];
+  statusEl.innerHTML = parts.filter(Boolean).join('<span class="dot">·</span>');
+}
+
+// ---------------------------------------------------------------- modals
+function modal(title: string, width = 560) {
   const back = document.createElement('div');
   back.className = 'modal-back';
   const box = document.createElement('div');
   box.className = 'modal';
+  box.style.width = `min(${width}px, 94vw)`;
   const head = document.createElement('div');
   head.className = 'modal-head';
-  head.innerHTML = '<span>Killzones &amp; Pivots</span>';
+  const h = document.createElement('span');
+  h.textContent = title;
   const close = document.createElement('button');
   close.textContent = '×';
-  head.append(close);
-  const content = document.createElement('div');
-  content.className = 'modal-body';
-  box.append(head, content);
+  head.append(h, close);
+  const body = document.createElement('div');
+  body.className = 'modal-body';
+  box.append(head, body);
   back.append(box);
   document.body.append(back);
-  const cleanup = renderKillzoneSettings(content, handle.getConfig(), c => handle.setConfig(c));
-  const shut = () => { cleanup?.(); back.remove(); };
+  let onClose: (() => void) | undefined;
+  const shut = () => { onClose?.(); back.remove(); };
   close.onclick = shut;
   back.onclick = e => { if (e.target === back) shut(); };
+  return { body, setOnClose: (f: () => void) => { onClose = f; } };
 }
 
-// drawing and measuring tools (left toolbar), stored per symbol in localStorage
-const drawings = attachDrawings({
-  chart, series: candles, chartEl,
-  host: document.getElementById('chart-wrap')!,
-  bar: document.getElementById('drawbar')!,
-  toast,
-});
-document.getElementById('tool-fit')!.onclick = () => chart.timeScale().fitContent();
+function openKzSettings() {
+  const kz = active.killzones;
+  if (!kz) { toast('Laad eerst data, dan kun je de killzones instellen.'); return; }
+  const m = modal('Killzones & Pivots');
+  // settings are shared: apply to every chart
+  const cleanup = renderKillzoneSettings(m.body, kz.getConfig(), c => views.forEach(v => v.setKillzoneConfig(c)));
+  m.setOnClose(() => cleanup?.());
+}
 
-// timezone
+function openColors() {
+  const m = modal('Kleuren', 460);
+  renderThemeEditor(m.body, theme, t => {
+    theme = t;
+    saveTheme(t);
+    applyThemeCss();
+    views.forEach(v => v.applyTheme(t));
+  });
+}
+
+interface SettingsResp {
+  ibkr: { host: string; port: string; client_id: string };
+  keys: { FRED_API_KEY: boolean };
+  ibkr_status: { connected: boolean; port: number | null; last_error: string };
+  error?: string;
+}
+
+async function postJson<T>(url: string, body: unknown): Promise<T | { error: string }> {
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return (await r.json()) as T;
+  } catch {
+    return { error: 'backend niet bereikbaar' };
+  }
+}
+
+async function openSettings() {
+  const m = modal('Instellingen databronnen', 520);
+  m.body.innerHTML = '<div class="muted">laden...</div>';
+  const r = await getJson<SettingsResp>('/api/settings');
+  if (!r.ok) { m.body.innerHTML = `<span class="nodata">no data</span> <span class="muted">${esc(r.detail)}</span>`; return; }
+  const s = r.data;
+  const statusLine = (st: SettingsResp['ibkr_status']) =>
+    st.connected
+      ? `<b class="up">Verbonden</b> op poort ${esc(st.port ?? '')}`
+      : `<b class="down">Niet verbonden</b>${st.last_error ? ` <span class="muted">${esc(st.last_error)}</span>` : ''}`;
+  m.body.innerHTML = `
+    <h3>Interactive Brokers (live NQ, ES, MNQ, MES)</h3>
+    <p class="muted">Start TWS of IB Gateway en zet daar API, Enable ActiveX and Socket Clients aan. Poort leeg laten = automatisch zoeken (4001, 7496, 4002, 7497).</p>
+    <div class="form">
+      <label>Host <input id="s-host" value="${esc(s.ibkr.host)}"></label>
+      <label>Poort <input id="s-port" value="${esc(s.ibkr.port)}" placeholder="automatisch" inputmode="numeric"></label>
+      <label>Client id <input id="s-cid" value="${esc(s.ibkr.client_id)}" inputmode="numeric"></label>
+    </div>
+    <p id="s-ib-status">${statusLine(s.ibkr_status)}</p>
+    <div class="form-actions"><button id="s-save" class="primary">Opslaan</button><button id="s-test">Verbinding testen</button></div>
+    <h3>FRED (Macro paneel)</h3>
+    <p class="muted">${s.keys.FRED_API_KEY ? 'Er staat een key in .env.' : 'Nog geen key. Gratis aan te vragen op fred.stlouisfed.org.'} De key wordt alleen in .env bewaard en nooit getoond.</p>
+    <div class="form"><label>Nieuwe key <input id="s-fred" type="password" autocomplete="off" placeholder="${s.keys.FRED_API_KEY ? 'laten staan' : 'plak hier'}"></label></div>
+    <div class="form-actions"><button id="s-fred-save" class="primary">Key opslaan</button>${s.keys.FRED_API_KEY ? '<button id="s-fred-clear">Key wissen</button>' : ''}</div>
+    <p id="s-msg" class="muted"></p>`;
+  const $ = <T extends HTMLElement>(id: string) => m.body.querySelector<T>('#' + id)!;
+  const msg = (t: string, bad = false) => { const e = $('s-msg'); e.textContent = t; e.className = bad ? 'nodata' : 'muted'; };
+  const reloadFutures = () => views.forEach(v => { if (isFuture(v.symbol)) void v.load(); });
+
+  $('s-save').onclick = async () => {
+    const res = await postJson<SettingsResp>('/api/settings', {
+      ibkr_host: $<HTMLInputElement>('s-host').value,
+      ibkr_port: $<HTMLInputElement>('s-port').value,
+      ibkr_client_id: $<HTMLInputElement>('s-cid').value,
+    });
+    if ('error' in res && res.error) return msg(res.error, true);
+    msg('Opgeslagen in .env. Futures charts laden opnieuw.');
+    reloadFutures();
+  };
+  $('s-test').onclick = async () => {
+    $('s-ib-status').innerHTML = '<span class="muted">verbinden...</span>';
+    const res = await postJson<{ ok: boolean; status: SettingsResp['ibkr_status'] }>('/api/ibkr/test', {});
+    if ('error' in res && res.error) { $('s-ib-status').innerHTML = `<span class="nodata">${esc(res.error)}</span>`; return; }
+    const ok = res as { ok: boolean; status: SettingsResp['ibkr_status'] };
+    $('s-ib-status').innerHTML = statusLine(ok.status);
+    if (ok.ok) reloadFutures();
+  };
+  $('s-fred-save').onclick = async () => {
+    const key = $<HTMLInputElement>('s-fred').value.trim();
+    if (!key) return msg('Plak eerst een key.', true);
+    const res = await postJson<SettingsResp>('/api/settings', { fred_api_key: key });
+    if ('error' in res && res.error) return msg(res.error, true);
+    $<HTMLInputElement>('s-fred').value = '';
+    msg('FRED key opgeslagen in .env.');
+    await loadHealth();
+  };
+  const clear = m.body.querySelector<HTMLButtonElement>('#s-fred-clear');
+  if (clear) clear.onclick = async () => {
+    const res = await postJson<SettingsResp>('/api/settings', { clear_fred_api_key: true });
+    if ('error' in res && res.error) return msg(res.error, true);
+    msg('FRED key gewist.');
+    await loadHealth();
+  };
+}
+
+// ---------------------------------------------------------------- timezone
 const tzSel = document.getElementById('tz') as HTMLSelectElement;
 for (const z of ['Europe/Amsterdam', 'America/New_York', 'Europe/London', 'Asia/Tokyo', 'UTC']) {
   const o = document.createElement('option');
   o.value = z; o.textContent = z;
   tzSel.append(o);
 }
-tzSel.value = state.tz;
+tzSel.value = tz;
 tzSel.onchange = () => {
-  state.tz = tzSel.value;
-  localStorage.setItem(LS('tz'), state.tz);
-  fmtCache.clear();
-  chart.applyOptions({ timeScale: { tickMarkFormatter: (t: Time, type: TickMarkType) => fmtTime(t as UTCTimestamp, type) } });
+  tz = tzSel.value;
+  localStorage.setItem(LS('tz'), tz);
+  views.forEach(v => v.refreshTime());
   drawStatus();
 };
 
@@ -462,6 +278,7 @@ tzSel.onchange = () => {
 window.addEventListener('keydown', e => {
   const tgt = e.target as HTMLElement;
   if (tgt.tagName === 'INPUT' || tgt.tagName === 'SELECT' || tgt.tagName === 'TEXTAREA') return;
+  if (document.querySelector('.modal-back')) return;
   if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[a-zA-Z^]$/.test(e.key)) {
     symbolInput.focus();
     symbolInput.value = e.key.toUpperCase();
@@ -470,8 +287,7 @@ window.addEventListener('keydown', e => {
 });
 
 // ---------------------------------------------------------------- boot
-const drawWatchlist = initWatchlist(s => { state.symbol = s; load(); }, () => state.symbol);
-drawIndButtons();
-syncPanes();
-loadHealth().then(() => initTabs(() => state.symbol));
-load();
+applyThemeCss();
+const drawWatchlist = initWatchlist(s => { active.setSymbol(s); drawWatchlist(); }, () => active?.symbol ?? '');
+buildLayout();
+loadHealth().then(() => initTabs(() => active.symbol));

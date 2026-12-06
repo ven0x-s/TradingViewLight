@@ -36,6 +36,12 @@ NQ1!, ES1!, MNQ1! en MES1! komen live uit je eigen IBKR account. Draait TWS of I
 
 Let op: IBKR staat maar één inlog met marktdata tegelijk toe. Ben je ook in de IBKR app op je telefoon ingelogd, dan kan de data in TWS wegvallen.
 
+## Instellingen, twee charts en kleuren
+
+* **Instellingen** (knop rechtsboven): IBKR host, poort en client id, een knop om de verbinding te testen, en je FRED key. Alles wordt in `.env` bewaard; keys worden nooit teruggestuurd naar de browser.
+* **◫ 2 charts**: twee charts naast elkaar, elk met eigen symbool, timeframe, indicatoren en tekeningen. Klik in een chart om hem actief te maken: toolbar, watchlist en zijpaneel werken dan op die chart.
+* **Kleuren**: candles, lonten, achtergrond, grid, tekst en crosshair, plus een paar presets. Wordt in je browser bewaard.
+
 ## Wat zit erin
 
 * CME futures: `NQ1!`, `ES1!`, `MNQ1!`, `MES1!` (IBKR continuous contract voor historie, front month voor live). Bars volgen de CME sessie van 18:00 New York, dagbars krijgen de handelsdatum, zoals TradingView.

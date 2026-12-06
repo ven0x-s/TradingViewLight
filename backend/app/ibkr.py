@@ -31,7 +31,7 @@ def nan_to_none(v):
 
 
 def status() -> dict:
-    return {"connected": bool(_ib and _ib.isConnected()), "last_error": _last_error}
+    return {"connected": bool(_ib and _ib.isConnected()), "port": status_port(), "last_error": _last_error}
 
 
 def _ports() -> list[int]:
@@ -85,6 +85,27 @@ def _on_error(req_id, code, msg, *rest):
         return
     _last_error = f"IBKR {code}: {msg}"
     log.warning("IBKR error %s (req %s): %s", code, req_id, msg)
+
+
+async def reset():
+    """Drop the connection so the next request reconnects with the new settings."""
+    global _ib, _down_until, _last_error
+    async with _lock:
+        if _ib is not None:
+            try:
+                _ib.disconnect()
+            except Exception:
+                pass
+        _ib = None
+        _down_until = 0.0
+        _last_error = ""
+
+
+def status_port() -> int | None:
+    try:
+        return _ib.client.port if _ib is not None and _ib.isConnected() else None
+    except Exception:
+        return None
 
 
 async def close():

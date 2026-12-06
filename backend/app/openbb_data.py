@@ -35,6 +35,15 @@ def _obb():
     return obb
 
 
+def set_fred_key(key: str) -> None:
+    """Apply a FRED key changed from the GUI without a restart."""
+    if _obb.cache_info().currsize:
+        try:
+            _obb().user.credentials.fred_api_key = key or None
+        except Exception as e:
+            log.error("could not update FRED key in OpenBB: %s", type(e).__name__)
+
+
 def _route(*paths: str):
     obb = _obb()
     for p in paths:
