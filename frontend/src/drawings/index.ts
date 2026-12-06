@@ -1,6 +1,6 @@
 import type { IChartApi, ISeriesApi, SeriesType } from 'lightweight-charts';
 import { DrawingManager } from './manager';
-import { mountDrawingToolbar, mountPropsBar } from './ui';
+import { mountDrawingToolbar, mountFavoritesBar, mountPropsBar } from './ui';
 
 export { DrawingManager } from './manager';
 export type { Drawing, ToolKind } from './types';
@@ -26,5 +26,6 @@ export function attachDrawings(opts: {
   });
   mountDrawingToolbar(opts.bar, mgr, opts.toast);
   mountPropsBar(opts.host, mgr);
+  mountFavoritesBar(opts.host, mgr);
   return mgr;
 }

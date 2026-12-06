@@ -62,6 +62,7 @@ Let op: IBKR staat maar één inlog met marktdata tegelijk toe. Ben je ook in de
 | Meten | Alt+M of Shift + klik | prijs, %, ticks, aantal bars, tijdsduur en $ per contract |
 
 * Klik een tekening om te selecteren: dan verschijnt een balk met kleur, dikte, label, doortrekken naar rechts, dupliceren en verwijderen. Delete verwijdert, Esc annuleert, Ctrl+Z maakt ongedaan.
+* Zwevende favorieten balk: de meest gebruikte tools staan in een balk die je aan het puntje links over de chart sleept. Pin of unpin een tool met de ster in de tekenbalk (of rechtsklik op een tool). De ster onderaan de tekenbalk toont of verbergt de balk. Positie en keuze worden onthouden.
 * Magneet (U vormig icoon) snapt punten naar open, high, low of close van de bar. Handig voor FVG's.
 * Long/short rekent risk/reward, ticks en dollars. Voor NQ, ES, MNQ en MES (`NQ1!`, `ES=F`, `MNQZ6` enz.) gebruikt hij de CME tick waarden (NQ $5, ES $12.50, MNQ $0.50, MES $1.25 per 0.25 punt) en rekent het aantal contracten uit op basis van account en risico % (instelbaar in de balk). Voor andere symbolen toont hij alleen punten, % en ticks.
 * Tekeningen worden per symbool bewaard in de browser (localStorage) en hangen aan tijd en prijs, dus ze staan op elke timeframe op dezelfde plek.
