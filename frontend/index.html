@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LW TV terminal</title>
+  </head>
+  <body>
+    <div id="app">
+      <header id="topbar">
+        <div class="symbol-box">
+          <input id="symbol" spellcheck="false" autocomplete="off" title="Typ een symbool: AAPL, SPY, ^GSPC of een crypto paar zoals BTC/USDT" />
+        </div>
+        <div id="timeframes" class="group"></div>
+        <div class="sep"></div>
+        <div id="indicators" class="group"></div>
+        <div class="sep"></div>
+        <div class="group">
+          <button id="tool-hline" title="Horizontale lijn: klik daarna op de chart (Alt+H)">Lijn</button>
+          <button id="tool-clear" title="Alle lijnen wissen">Wis lijnen</button>
+          <button id="tool-fit" title="Hele dataset tonen">Fit</button>
+        </div>
+        <div class="spacer"></div>
+        <select id="tz" title="Tijdzone van de tijdas"></select>
+      </header>
+      <main id="main">
+        <aside id="watchlist">
+          <div class="side-title">Watchlist <button id="wl-add" title="Huidig symbool toevoegen">+</button></div>
+          <ul id="wl-items"></ul>
+        </aside>
+        <section id="chart-wrap">
+          <div id="legend"></div>
+          <div id="chart"></div>
+          <div id="nodata" hidden></div>
+        </section>
+        <aside id="side">
+          <nav id="tabs">
+            <button data-tab="info" class="active">Info</button>
+            <button data-tab="macro">Macro</button>
+            <button data-tab="filings">Filings</button>
+            <button data-tab="cb">Centrale banken</button>
+          </nav>
+          <div id="tab-body"></div>
+        </aside>
+      </main>
+      <footer id="status"></footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

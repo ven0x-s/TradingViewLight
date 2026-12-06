@@ -1,0 +1,11 @@
+openbb>=4.4
+openbb-yfinance
+openbb-fred
+openbb-sec
+openbb-federal-reserve
+openbb-ecb
+openbb-imf
+ccxt>=4.4
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-dotenv>=1.0
