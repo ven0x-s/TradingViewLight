@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
 
-from . import crypto, openbb_data  # noqa: E402
+from . import crypto, futures, openbb_data  # noqa: E402
 from .openbb_data import NoData  # noqa: E402
 from .timeframes import TIMEFRAMES  # noqa: E402
 
@@ -61,7 +61,7 @@ def health():
     # never return key values, only whether they are set
     return {
         "ok": True,
-        "keys": {"FRED_API_KEY": bool(os.getenv("FRED_API_KEY")), "GEMINI_API_KEY": bool(os.getenv("GEMINI_API_KEY"))},
+        "keys": {"FRED_API_KEY": bool(os.getenv("FRED_API_KEY")), "GEMINI_API_KEY": bool(os.getenv("GEMINI_API_KEY")), "DATABENTO_API_KEY": futures.has_key()},
         "crypto_exchange": crypto._chosen,
         "timeframes": list(TIMEFRAMES),
     }
@@ -74,6 +74,8 @@ async def bars(symbol: str = Query(..., min_length=1, max_length=40), tf: str = 
     try:
         if is_crypto(symbol):
             return await crypto.history(symbol, tf)
+        if futures.is_future(symbol):
+            return await run_in_threadpool(futures.history, symbol, tf)
         return await run_in_threadpool(openbb_data.stock_bars, symbol.upper(), tf)
     except NoData as e:
         return no_data(str(e))
@@ -84,6 +86,8 @@ async def bars(symbol: str = Query(..., min_length=1, max_length=40), tf: str = 
 
 @app.get("/api/quote")
 async def quote(symbol: str):
+    if futures.is_future(symbol):
+        symbol = futures.FUTURES[symbol.upper()][1]
     if is_crypto(symbol):
         return no_data("crypto quotes come over the live websocket")
     try:
@@ -110,8 +114,8 @@ async def fred(series: str = "DGS10", start: str | None = None):
 
 @app.get("/api/filings")
 async def filings(symbol: str):
-    if is_crypto(symbol):
-        return no_data("no SEC filings for crypto")
+    if is_crypto(symbol) or futures.is_future(symbol):
+        return no_data("no SEC filings for crypto or futures")
     try:
         return {"filings": await run_in_threadpool(openbb_data.sec_filings, symbol.upper())}
     except NoData as e:
@@ -133,11 +137,11 @@ async def centralbanks():
 @app.websocket("/ws/live")
 async def ws_live(ws: WebSocket, symbol: str, tf: str = "1m"):
     await ws.accept()
-    if not is_crypto(symbol) or tf not in TIMEFRAMES:
-        await ws.send_json({"type": "error", "message": "live stream is for crypto pairs like BTC/USDT"})
+    if tf not in TIMEFRAMES or not (is_crypto(symbol) or futures.is_future(symbol)):
+        await ws.send_json({"type": "error", "message": "live stream is for crypto pairs (BTC/USDT) and NQ1!, ES1!, MNQ1!, MES1!"})
         await ws.close()
         return
-    gen = crypto.live(symbol, tf)
+    gen = futures.live(symbol, tf) if futures.is_future(symbol) else crypto.live(symbol, tf)
     try:
         async for msg in gen:
             await ws.send_json(msg)

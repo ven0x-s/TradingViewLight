@@ -137,3 +137,58 @@ def _sec_of(label: str) -> int | None:
     if u not in _UNIT:
         return None
     return n * _UNIT[u]
+
+
+# ---------------------------------------------------------------- CME futures sessions
+# CME Globex equity futures trade 18:00 to 17:00 New York time. TradingView anchors
+# NQ1!/ES1! bars to the 18:00 session open, and labels a daily bar with the trading
+# date (the day the session ends). We do the same.
+
+def cme_session_start(ts: int) -> int:
+    d = datetime.fromtimestamp(ts, NY)
+    s = d.replace(hour=18, minute=0, second=0, microsecond=0)
+    if d < s:
+        s = s - timedelta(days=1)
+    # rebuild from wall clock so DST changes resolve to the right UTC offset
+    s = datetime(s.year, s.month, s.day, 18, 0, tzinfo=NY)
+    return int(s.timestamp())
+
+
+def cme_trade_date(ts: int) -> int:
+    """Midnight UTC of the trading date that ts belongs to."""
+    s = datetime.fromtimestamp(cme_session_start(ts), NY) + timedelta(days=1)
+    return int(datetime(s.year, s.month, s.day, tzinfo=timezone.utc).timestamp())
+
+
+def cme_bucket(ts: int, tf: str) -> int:
+    if tf in INTRADAY:
+        sec = TIMEFRAMES[tf]
+        start = cme_session_start(ts)
+        return start + ((ts - start) // sec) * sec
+    td = cme_trade_date(ts)
+    if tf == "1D":
+        return td
+    if tf == "1W":
+        return _week_start(td)
+    return _month_start(td)
+
+
+def resample_cme(bars: list[dict], tf: str) -> list[dict]:
+    out: list[dict] = []
+    cur: dict | None = None
+    for b in bars:
+        start = cme_bucket(int(b["time"]), tf)
+        if cur is None or cur["time"] != start:
+            if cur is not None:
+                out.append(cur)
+            cur = {k: b[k] for k in ("open", "high", "low", "close")}
+            cur["time"] = start
+            cur["volume"] = b.get("volume") or 0.0
+        else:
+            cur["high"] = max(cur["high"], b["high"])
+            cur["low"] = min(cur["low"], b["low"])
+            cur["close"] = b["close"]
+            cur["volume"] += b.get("volume") or 0.0
+    if cur is not None:
+        out.append(cur)
+    return out

@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from typing import Any
 
-from .timeframes import TIMEFRAMES, resample
+from .timeframes import TIMEFRAMES, resample, resample_cme
 
 log = logging.getLogger("lwtv.openbb")
 
@@ -90,7 +90,7 @@ _YF_PLAN: dict[str, tuple[str, int | None]] = {
 }
 
 
-def stock_bars(symbol: str, tf: str) -> dict:
+def stock_bars(symbol: str, tf: str, anchor: str = "session") -> dict:
     if tf not in TIMEFRAMES:
         raise NoData(f"unknown timeframe {tf}")
     if tf == "30s":
@@ -122,7 +122,7 @@ def stock_bars(symbol: str, tf: str) -> dict:
     bars.sort(key=lambda b: b["time"])
     native = {"1m", "5m", "15m", "30m", "1h", "1D", "1W", "1M"}
     if tf not in native:
-        bars = resample(bars, tf, anchor="session")
+        bars = resample_cme(bars, tf) if anchor == "cme" else resample(bars, tf, anchor="session")
     return {"bars": bars, "source": f"OpenBB yfinance ({interval}{'' if tf in native else ' resampled to ' + tf})", "delayed": True}
 
 

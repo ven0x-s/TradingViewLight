@@ -19,12 +19,12 @@ import { fetchBars } from './api';
 import { attachSessionLevels, renderKillzoneSettings, type SessionLevelsHandle } from './indicators/sessions';
 import { bollinger, ema, macd, rsi, sma } from './indicators/ta';
 import { esc, initTabs, initWatchlist, loadHealth, refreshTab, showTicker } from './panels';
-import { TF_SECONDS, TIMEFRAMES, isCrypto, type Bar, type Timeframe } from './types';
+import { TF_SECONDS, TIMEFRAMES, isCrypto, isFuture, type Bar, type Timeframe } from './types';
 
 // ---------------------------------------------------------------- state
 const LS = (k: string) => `lwtv.${k}`;
 const state = {
-  symbol: localStorage.getItem(LS('symbol')) ?? 'BTC/USDT',
+  symbol: localStorage.getItem(LS('symbol')) ?? 'NQ1!',
   tf: (localStorage.getItem(LS('tf')) as Timeframe) ?? '15m',
   tz: localStorage.getItem(LS('tz')) ?? 'Europe/Amsterdam',
   bars: [] as Bar[],
@@ -205,7 +205,7 @@ function drawStatus() {
   const parts = [
     `<span>Bron: ${esc(state.source || 'no data')}</span>`,
     state.delayed ? '<span class="warn">vertraagd</span>' : '',
-    isCrypto(state.symbol) ? `<span>Live: <b class="ws-${esc(state.wsState)}">${esc(state.wsState || 'uit')}</b></span>` : '',
+    isCrypto(state.symbol) || isFuture(state.symbol) ? `<span>Live: <b class="ws-${esc(state.wsState)}">${esc(state.wsState || 'uit')}</b></span>` : '',
     `<span>${state.bars.length} bars</span>`,
     `<span class="muted">Tijdas: ${esc(dailyOrMore() ? 'UTC (dagbars)' : state.tz)}</span>`,
   ];
@@ -240,6 +240,11 @@ function stopLive() {
 function applyPriceFormat() {
   const last = state.bars[state.bars.length - 1];
   if (!last) return;
+  if (isFuture(state.symbol)) {
+    // NQ, ES, MNQ, MES tick size is 0.25
+    candles.applyOptions({ priceFormat: { type: 'price', precision: 2, minMove: 0.25 } });
+    return;
+  }
   const dg = priceDigits(last.close);
   candles.applyOptions({ priceFormat: { type: 'price', precision: dg, minMove: 1 / 10 ** dg } });
 }
@@ -297,9 +302,13 @@ function scheduleRecompute() {
   }, 1000);
 }
 
-function mergeBar(b: Bar) {
+function mergeBar(b: Bar, merge = false) {
   const last = state.bars[state.bars.length - 1];
   if (last && b.time < last.time) return;
+  if (merge && last && b.time === last.time) {
+    // 1W/1M futures: the live bar only covers today, so extend the bar we already have
+    b = { ...last, high: Math.max(last.high, b.high), low: Math.min(last.low, b.low), close: b.close };
+  }
   if (last && b.time === last.time) state.bars[state.bars.length - 1] = b;
   else state.bars.push(b);
   candles.update(b);
@@ -308,8 +317,20 @@ function mergeBar(b: Bar) {
   scheduleRecompute();
 }
 
+function startPolling(id: number) {
+  if (TF_SECONDS[state.tf] >= 86400) return;
+  // yfinance is delayed and has no stream: refresh once a minute
+  pollTimer = window.setInterval(async () => {
+    const r = await fetchBars(state.symbol, state.tf);
+    if (id !== state.loadId || !r.ok) return;
+    const last = state.bars[state.bars.length - 1];
+    for (const b of r.data.bars) if (!last || b.time >= last.time) mergeBar(b);
+  }, 60_000);
+}
+
 function startLive(id: number) {
-  if (isCrypto(state.symbol)) {
+  if (isFuture(state.symbol) && state.delayed) { startPolling(id); return; }
+  if (isCrypto(state.symbol) || isFuture(state.symbol)) {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     state.wsState = 'verbinden';
     drawStatus();
@@ -318,7 +339,7 @@ function startLive(id: number) {
     sock.onmessage = ev => {
       if (id !== state.loadId) return;
       const m = JSON.parse(ev.data);
-      if (m.type === 'bar') { if (state.wsState !== 'live') { state.wsState = 'live'; drawStatus(); } mergeBar(m.bar); }
+      if (m.type === 'bar') { if (state.wsState !== 'live') { state.wsState = 'live'; drawStatus(); } mergeBar(m.bar, !!m.merge); }
       else if (m.type === 'ticker') showTicker(m, state.exchange);
       else if (m.type === 'info') { state.exchange = m.exchange; drawStatus(); }
       else if (m.type === 'error') { console.error('[lwtv] live', m.message); state.wsState = 'fout'; drawStatus(); }
@@ -329,14 +350,8 @@ function startLive(id: number) {
       drawStatus();
       setTimeout(() => { if (id === state.loadId) startLive(id); }, 5000);
     };
-  } else if (TF_SECONDS[state.tf] < 86400) {
-    // yfinance is delayed and has no stream: refresh once a minute
-    pollTimer = window.setInterval(async () => {
-      const r = await fetchBars(state.symbol, state.tf);
-      if (id !== state.loadId || !r.ok) return;
-      const last = state.bars[state.bars.length - 1];
-      for (const b of r.data.bars) if (!last || b.time >= last.time) mergeBar(b);
-    }, 60_000);
+  } else {
+    startPolling(id);
   }
 }
 
@@ -358,7 +373,7 @@ function drawTfButtons() {
     const b = document.createElement('button');
     b.textContent = tf;
     if (tf === state.tf) b.classList.add('active');
-    if (tf === '30s' && !isCrypto(state.symbol)) b.title = '30s bestaat niet voor aandelen (yfinance heeft geen data onder 1 minuut)';
+    if (tf === '30s' && !isCrypto(state.symbol)) b.title = isFuture(state.symbol) ? '30s werkt met DATABENTO_API_KEY' : '30s bestaat niet voor aandelen (yfinance heeft geen data onder 1 minuut)';
     b.onclick = () => { state.tf = tf; load(); };
     tfBox.append(b);
   }

@@ -32,3 +32,6 @@ export const TF_SECONDS: Record<Timeframe, number> = {
 };
 
 export const isCrypto = (s: string) => s.includes('/');
+
+export const FUTURES = ['NQ1!', 'ES1!', 'MNQ1!', 'MES1!'];
+export const isFuture = (s: string) => FUTURES.includes(s.toUpperCase());

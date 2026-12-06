@@ -163,7 +163,7 @@ async function renderCB(el: HTMLElement) {
 // Watchlist ---------------------------------------------------------------
 
 const WL_KEY = 'lwtv.watchlist';
-const DEFAULT_WL = ['BTC/USDT', 'ETH/USDT', 'SOL/USDT', 'AAPL', 'NVDA', 'TSLA', 'SPY', 'QQQ', '^GSPC', '^NDX', 'EURUSD=X', 'GC=F'];
+const DEFAULT_WL = ['NQ1!', 'ES1!', 'MNQ1!', 'MES1!', 'BTC/USDT', 'ETH/USDT', 'SOL/USDT', 'AAPL', 'NVDA', 'TSLA', 'SPY', 'QQQ', '^GSPC', '^NDX', 'EURUSD=X', 'GC=F'];
 
 export function initWatchlist(onPick: (s: string) => void, current: () => string) {
   const ul = document.getElementById('wl-items')!;
@@ -171,6 +171,12 @@ export function initWatchlist(onPick: (s: string) => void, current: () => string
     try { return JSON.parse(localStorage.getItem(WL_KEY) ?? 'null') ?? DEFAULT_WL; } catch { return DEFAULT_WL; }
   };
   const save = (l: string[]) => localStorage.setItem(WL_KEY, JSON.stringify(l));
+  // one time: put the CME futures on top of an existing watchlist
+  if (!localStorage.getItem('lwtv.wl.futures')) {
+    const fut = ['NQ1!', 'ES1!', 'MNQ1!', 'MES1!'];
+    save([...fut, ...load().filter(s => !fut.includes(s))]);
+    localStorage.setItem('lwtv.wl.futures', '1');
+  }
   const draw = () => {
     const list = load();
     ul.innerHTML = '';
