@@ -9,13 +9,13 @@ import {
   TickMarkType,
   createChart,
   type IChartApi,
-  type IPriceLine,
   type ISeriesApi,
   type MouseEventParams,
   type Time,
   type UTCTimestamp,
 } from 'lightweight-charts';
 import { fetchBars } from './api';
+import { attachDrawings } from './drawings';
 import { attachSessionLevels, renderKillzoneSettings, type SessionLevelsHandle } from './indicators/sessions';
 import { bollinger, ema, macd, rsi, sma } from './indicators/ta';
 import { esc, initTabs, initWatchlist, loadHealth, refreshTab, showTicker } from './panels';
@@ -255,6 +255,7 @@ async function load() {
   localStorage.setItem(LS('symbol'), state.symbol);
   localStorage.setItem(LS('tf'), state.tf);
   symbolInput.value = state.symbol;
+  drawings.setSymbol(state.symbol);
   drawTfButtons();
   drawWatchlist();
   fmtCache.clear();
@@ -269,6 +270,7 @@ async function load() {
     state.bars = [];
     state.source = '';
     candles.setData([]);
+    drawings.setData([], TF_SECONDS[state.tf]);
     computeIndicators();
     syncSessions();
     showNoData(r.detail);
@@ -283,6 +285,7 @@ async function load() {
   state.exchange = r.data.exchange ?? '';
   applyPriceFormat();
   candles.setData(state.bars);
+  drawings.setData(state.bars, TF_SECONDS[state.tf]);
   computeIndicators();
   syncSessions();
   chart.timeScale().fitContent();
@@ -312,6 +315,7 @@ function mergeBar(b: Bar, merge = false) {
   if (last && b.time === last.time) state.bars[state.bars.length - 1] = b;
   else state.bars.push(b);
   candles.update(b);
+  if (!last || b.time !== last.time) drawings.setData(state.bars, TF_SECONDS[state.tf]);
   if (indOn.vol) volume.update({ time: b.time, value: b.volume ?? 0, color: b.close >= b.open ? C.up + '80' : C.down + '80' });
   drawLegend();
   scheduleRecompute();
@@ -429,20 +433,13 @@ function openKzSettings() {
   back.onclick = e => { if (e.target === back) shut(); };
 }
 
-// horizontal line tool
-const priceLines: IPriceLine[] = [];
-let hlineArmed = false;
-const hlineBtn = document.getElementById('tool-hline')!;
-function armHline(on: boolean) { hlineArmed = on; hlineBtn.classList.toggle('active', on); chartEl.style.cursor = on ? 'crosshair' : ''; }
-hlineBtn.onclick = () => armHline(!hlineArmed);
-chart.subscribeClick(p => {
-  if (!hlineArmed || !p.point) return;
-  const price = candles.coordinateToPrice(p.point.y);
-  if (price === null) return;
-  priceLines.push(candles.createPriceLine({ price, color: '#2962ff', lineWidth: 1, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: '' }));
-  armHline(false);
+// drawing and measuring tools (left toolbar), stored per symbol in localStorage
+const drawings = attachDrawings({
+  chart, series: candles, chartEl,
+  host: document.getElementById('chart-wrap')!,
+  bar: document.getElementById('drawbar')!,
+  toast,
 });
-document.getElementById('tool-clear')!.onclick = () => { while (priceLines.length) candles.removePriceLine(priceLines.pop()!); };
 document.getElementById('tool-fit')!.onclick = () => chart.timeScale().fitContent();
 
 // timezone
@@ -461,12 +458,10 @@ tzSel.onchange = () => {
   drawStatus();
 };
 
-// keyboard: start typing a symbol anywhere, Alt+H for a line, Escape cancels
+// keyboard: start typing a symbol anywhere (drawing shortcuts live in drawings/manager.ts)
 window.addEventListener('keydown', e => {
   const tgt = e.target as HTMLElement;
   if (tgt.tagName === 'INPUT' || tgt.tagName === 'SELECT' || tgt.tagName === 'TEXTAREA') return;
-  if (e.altKey && e.key.toLowerCase() === 'h') { armHline(!hlineArmed); e.preventDefault(); return; }
-  if (e.key === 'Escape') { armHline(false); return; }
   if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[a-zA-Z^]$/.test(e.key)) {
     symbolInput.focus();
     symbolInput.value = e.key.toUpperCase();
